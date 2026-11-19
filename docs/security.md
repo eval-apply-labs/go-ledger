@@ -36,6 +36,12 @@ The design still aims to tolerate Byzantine validators holding under ⅓ of the 
 - **Malleability cannot double-spend.** A message's id hashes its signed content, never its
   signature, so a second valid signature over the same payment is the same payment, in the pools,
   in gossip and in `ProcessPayments`.
+- **One release is a consensus rule.** Every node must compute the same block hash and judge a block
+  the same way. The rules use whole-number and exact-rational arithmetic only, and no clock, so
+  they give one answer on every machine; but a block's content is hashed as the JSON Go writes for
+  it, so the release, and the Go it is built with, are part of the rule. All banks move to a new
+  release at a height they agree on, never one by one (see
+  [operating-a-network.md](operating-a-network.md#upgrading-to-a-new-release)).
 - **One ML-DSA implementation is a consensus rule.** Two nodes that disagree on a signature's
   validity can fork. Every node uses Go's `crypto/mldsa`, verifies only exact sizes and the one
   canonical base64 spelling, and every node runs the same release. A port to another language must
@@ -52,8 +58,9 @@ The design still aims to tolerate Byzantine validators holding under ⅓ of the 
   block that may carry it (`BlockID`) and the network id. Each height occurs once, so a message
   applies at most once. The optional pin (`PreviousStateDigest`) also binds a payment to the full
   state digest of the state its block builds on; intake takes a pin only for the next block.
-- **An honest payer cannot trip the overdraw ban.** A block whose payments together overdraw their
-  payer destroys the payer's balance. Every intake point refuses a payment, or a request fee, that
+- **An honest payer cannot trip the overdraw freeze.** A block whose payments together overdraw their
+  payer stays valid, so no proposer can stall the chain with one; it moves none of that payer's
+  payments, keeps its balance and freezes its name, which the ⅔ unfreeze with a new key. Every intake point refuses a payment, or a request fee, that
   with the payer's pooled payments and fees would pass its balance, and the pools are re-checked
   after each commit or catch-up. So a committed overdraw means a cloned key or a modified node.
 - **Race-free node.** One goroutine owns all node state; the tests run under `-race`.
@@ -65,7 +72,13 @@ The design still aims to tolerate Byzantine validators holding under ⅓ of the 
   and stops at the first line that fails, is unreadable or is refused: a forged bundle costs a
   stuck node one signature check, off the loop, or one line on it. Amounts are checked as text
   before they become numbers, so a few bytes cannot become a huge number. Signatures of the wrong
-  size are refused before any work.
+  size are refused before any work. A JSON body is bounded in values too, not only in bytes
+  (`node.BoundedJSON`): it may hold 1,024 of them, and one more for every 16 bytes read, a hash's 32
+  numbers counting as one. Otherwise an element such as `{}` or `null`, three or four bytes, would
+  decode to over a hundred bytes as one more vote or validator of a list, and a small answer to
+  gigabytes, before any check ran: any peer a node fetches a checkpoint from, a CDN, or anyone on a
+  plain-HTTP path could serve one. No request a node or a wallet makes asks for compression, so the
+  bytes a peer must send bound what the reader pays.
 - **No redirect is followed.** Every request a node or a wallet makes, to gossip, to catch up, to
   pull a public bundle, or to read a bank, goes through `node.NewHTTPClient`, which hands a
   redirect back as a failed answer. Otherwise a node, or anyone on the plain-HTTP path, could send
@@ -93,7 +106,8 @@ every node's signature record. So every new genesis takes a new `networkName`. S
 
 ## The freeze and its limits
 
-A name is frozen by its holder (free, at once), by a double-sign, or by the ⅔. A frozen name
+A name is frozen by its holder (free, at once), by a double-sign, by payments of one block that
+together overdraw it, or by the ⅔. A frozen name
 neither pays nor is paid and leaves the validator set until the ⅔ re-key it.
 
 - The double-sign freeze handles double-signing by validators holding **under a third** of the
@@ -101,7 +115,11 @@ neither pays nor is paid and leaves the validator set until the ⅔ re-key it.
   more, recovery is a new genesis with new keys and a new network id.
 - Losing the largest validator must still leave more than ⅔ of the rest online, or the chain stops.
 - A holder's own freeze has no cap. A bank holding a third or more that freezes itself hands the
-  chain to the rest. Nodes that lag then walk the frames from the public faces, or, where they
+  chain to the rest, and that is a limit of safety, not only of liveness: a frozen bank leaves the
+  set, so the ⅔ is counted over the banks that remain. Whoever can freeze banks, with their keys or
+  from their desk terminals, which hold the `freeze` domain, shrinks the set to the banks left, and
+  of four banks, three frozen leave the fourth to commit and to pass ⅔ actions alone. The ⅔ of the
+  set as it was can no longer undo it; a new genesis can. Nodes that lag then walk the frames from the public faces, or, where they
   can't, need a snapshot from a node you trust (see
   [operating-a-network.md](operating-a-network.md#a-joining-node)), and wallets that pinned it need
   a new list.
@@ -126,9 +144,11 @@ co-signatures, so freezing a leaked bank key stops both at once.
   than one it verified, reports a freeze that did not land, and the bank's desk lists its
   customers' pending changes. And after each state verifies, its main page asks every bank, at
   the public address on its account, for its height: at that address's scheme and host alone,
-  following no redirect, and only while the page is open, so a bank cannot point the question at the
-  wallet's own page, which would ask again, or at another device on the user's network (review
-  follow-up, 2026-11-01). If banks holding more than ⅓ of the power
+  following no redirect, and only while the page is open, so a bank cannot redirect the question to the
+  wallet's own page, which would ask again, or to another device on the user's network (review
+  follow-up, 2026-11-01). The address itself is the bank's choice: a bank that publishes
+  `http://192.168.1.1` has every wallet send that one GET there, whose answer the wallet only reads
+  as a height. If banks holding more than ⅓ of the power
   report more than 10 blocks past the wallet's state, the page warns that its node may be hiding
   newer blocks; if the banks that answer hold no more than ⅔, it says how much it could check; if the
   network's newest block has not moved for twice the 5-minute heartbeat and the block interval (about
@@ -234,7 +254,9 @@ it keeps strangers off the routes that cost a node CPU and event-loop time. What
 
 **The operator port** serves every route, with no allow list: customers' payments with their
 receipts, the account list, governance votes, bundles and carried checkpoints. Only the bank's own
-machines may reach it. Publishing it would open every route to anyone again. Beside a gossip port it
+machines may reach it. Publishing it would open every route to anyone again. It answers programs,
+not web pages: a request that carries a browser's mark of a page (`Sec-Fetch-Site` other than `none`,
+or an `Origin`) gets `403`, so a page open in a browser on one of those machines cannot post to it. Beside a gossip port it
 listens on `127.0.0.1:8080` unless the config says otherwise, and the start log warns when it is on
 every interface.
 
@@ -280,7 +302,9 @@ that list it (see [operating-a-network.md](operating-a-network.md#the-name-servi
 - **The wallet pins a bank's web server by the chain.** When a bank lists TLS keys on its account, a
   wallet that verified a state takes, at that bank's public address, only a certificate whose key is
   one of them, and asks no certificate authority (`ui/tlspin.go`). Only a validator's record pins,
-  since any name may list any address. Before the wallet verifies a state, at its first read after
+  since any name may list any address, and only at an address that one validator alone publishes:
+  a bank that publishes another bank's address, with keys of its own or none, takes that pin away,
+  and the usual check applies there, but it cannot put its own key in the pin's place. Before the wallet verifies a state, at its first read after
   each start, the usual check by certificate authority applies.
 - **An IPv6 flooder can spread over a /64**, so that each of its addresses sends little, and the
   lines that name the address that sent the most name none of them.

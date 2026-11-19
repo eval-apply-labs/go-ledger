@@ -93,6 +93,7 @@
    <form method="post" action="/send">
      <input type="hidden" name="to" value="{{.To}}">
      <input type="hidden" name="amount" value="{{.Amount}}">
+     <input type="hidden" name="review" value="{{$.ReviewNumber}}">
      <button type="submit" name="step" value="confirm">Sign and send</button>
      <button type="submit" name="step" value="save">Sign and save as text</button> <a href="/">cancel</a>
    </form>

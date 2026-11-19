@@ -36,6 +36,7 @@ type Reassignment struct { // implements json.Marshaler and json.Unmarshaler, in
 	Freeze          bool
 	Unfreeze        bool  // only with a new key: every unfreeze re-keys
 	Sequence        int64 // the governance sequence this action amends (single-use guard)
+	LastBlockID     int64 // the height of the last block that may carry it: after it, the votes are void (see ParameterChange)
 	Votes           []ReassignmentVote
 }
 
@@ -51,6 +52,7 @@ func (reassignment Reassignment) voteFields() [][]byte {
 		flag(reassignment.Freeze),
 		flag(reassignment.Unfreeze),
 		[]byte(strconv.FormatInt(reassignment.Sequence, 10)),
+		[]byte(strconv.FormatInt(reassignment.LastBlockID, 10)),
 	}
 }
 
@@ -101,7 +103,7 @@ func VerifyReassignmentVote(scheme signing.Scheme, networkID, publicKey string, 
 
 // FitsState checks the action against a state with every rule of spec 4.8 but its signatures: the
 // rules intake and the pool apply before any signature is checked. It amends the state's governance
-// sequence; its name is canonical; it does not freeze and also unfreeze or re-key; its two amounts are
+// sequence; the block built on the state is not past its LastBlockID; its name is canonical; it does not freeze and also unfreeze or re-key; its two amounts are
 // both set or both nil, and if set the first is the name's balance (0 for a new name) and the second
 // is not negative and raises no balance above the largest balance; a new key is one the network's
 // scheme accepts, in its one spelling (signing.ValidatePublicKeyBase64), is no name's key, and comes
@@ -116,6 +118,8 @@ func (reassignment Reassignment) FitsState(state LedgerState) error {
 	switch {
 	case reassignment.Sequence != state.GovernanceSequence:
 		return errors.New("it amends another governance sequence")
+	case state.Height+1 > reassignment.LastBlockID:
+		return errors.New("its last block has passed: the votes are void")
 	case !CanonicalName(reassignment.Name):
 		return errors.New("its name is not a canonical name")
 	case reassignment.Freeze && (reassignment.Unfreeze || reassignment.NewKey != ""):

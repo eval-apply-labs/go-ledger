@@ -169,7 +169,7 @@ func (node *Node) importBundle(bundle []byte, pulledCheck func(Message) bool) (B
 		}
 		var bundleLine BundleLine
 		var message Message
-		readable := json.Unmarshal(line, &bundleLine) == nil
+		readable := jsonWithinValueBound(line) && json.Unmarshal(line, &bundleLine) == nil
 		if readable {
 			message, readable = messageOf(bundleLine)
 		}

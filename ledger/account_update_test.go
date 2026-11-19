@@ -184,7 +184,7 @@ func TestOneUpdatePerNameAndNoneForALockedName(t *testing.T) {
 	}
 	refuses(t, chain, state, BlockContent{AccountUpdates: []AccountUpdate{first, second}}, "rule 21")
 
-	action := votedAction(Reassignment{Name: "carol"}, "bank-a", "bank-b")
+	action := votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "carol"}, "bank-a", "bank-b")
 	for name, update := range map[string]AccountUpdate{
 		"of the action's name": signedUpdate(AccountUpdate{Name: "carol", Description: "x", BlockID: requestBlock}),
 		"to the action's name": signedUpdate(AccountUpdate{Name: "bob", Delegate: "carol", BlockID: requestBlock}),

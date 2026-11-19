@@ -99,7 +99,7 @@ func TestAmountsTravelAsPlainDecimals(t *testing.T) {
 	parameters := parametersCosting(rational("0.25"))
 	parameters.NewKeyFee, parameters.MaxPaymentAmount, parameters.MaxAccountBalance = rational("1.5"), rational("2.5"), rational("3.5")
 	parameterAmounts := []string{`"TransactionCost":"0.25"`, `"NewKeyFee":"1.5"`, `"MaxPaymentAmount":"2.5"`, `"MaxAccountBalance":"3.5"`}
-	reassignment := Reassignment{Name: "n", PreviousAmount: rational("1000.00000001"), NewAmount: rational("7")}
+	reassignment := Reassignment{LastBlockID: testLastBlockID, Name: "n", PreviousAmount: rational("1000.00000001"), NewAmount: rational("7")}
 	for _, testCase := range []struct {
 		name  string
 		value any
@@ -111,7 +111,7 @@ func TestAmountsTravelAsPlainDecimals(t *testing.T) {
 		{"parameters, a value", parameters, parameterAmounts},
 		{"a reassignment value", reassignment, []string{`"PreviousAmount":"1000.00000001"`, `"NewAmount":"7"`}},
 		{"a block's payments and reassignment", Block{Content: BlockContent{Payments: []Payment{payment}, Reassignment: &reassignment}}, []string{`"Amount":"12.5"`, `"NewAmount":"7"`}},
-		{"a parameter change's parameters", ParameterChange{NewParameters: parameters}, parameterAmounts},
+		{"a parameter change's parameters", ParameterChange{LastBlockID: testLastBlockID, NewParameters: parameters}, parameterAmounts},
 		{"a state's accounts and parameters", LedgerState{Accounts: []Account{account}, Parameters: parameters}, []string{`"Amount":"0.1"`, `"TransactionCost":"0.25"`}},
 	} {
 		encoded, err := json.Marshal(testCase.value)
@@ -171,8 +171,8 @@ func TestAmountJSONRoundTrips(t *testing.T) {
 	values := []any{
 		&payment,
 		&Account{Name: "n", PublicKey: "k", Amount: rational("0.1"), Bank: "b", Delegate: "v", Description: "d", PublicAddress: "a", IPAddresses: []string{"i"}, Frozen: true, PendingKey: "p", PendingHeight: 9},
-		&Reassignment{Name: "n", PreviousAmount: rational("10"), NewAmount: rational("0"), Sequence: 3, Votes: []ReassignmentVote{{Validator: "v", Signature: "s"}}},
-		&ParameterChange{NewParameters: parametersCosting(rational("0.25")), Sequence: 1},
+		&Reassignment{LastBlockID: testLastBlockID, Name: "n", PreviousAmount: rational("10"), NewAmount: rational("0"), Sequence: 3, Votes: []ReassignmentVote{{Validator: "v", Signature: "s"}}},
+		&ParameterChange{LastBlockID: testLastBlockID, NewParameters: parametersCosting(rational("0.25")), Sequence: 1},
 	}
 	for _, value := range values {
 		encoded, _ := json.Marshal(value)
@@ -195,7 +195,7 @@ func TestAmountJSONRoundTrips(t *testing.T) {
 // and so are a ⅔ action's amounts and a parameter vote's transaction cost. A payment signs, in order,
 // its payer's name, its payee's name, the amount, the comment, the block and the pin (spec 4.1); a ⅔
 // action's vote, the name, the two amounts, the new key, the bank, the freeze and unfreeze marks as 1
-// or 0, and the sequence (spec 4.8).
+// or 0, the sequence and the last block (spec 4.8).
 func TestSignedFieldsCarryPlainDecimals(t *testing.T) {
 	scheme, network := signing.NetworkScheme(), testNetwork
 	key := testSigner("alice").PublicKeyBase64()
@@ -206,9 +206,9 @@ func TestSignedFieldsCarryPlainDecimals(t *testing.T) {
 		t.Error(`a payment of 12.5 is not signed over "12.5"`)
 	}
 
-	vote, _ := SignReassignmentVote(testSigner("alice"), "alice", Reassignment{Name: "n", PreviousAmount: rational("0.5"), NewAmount: rational("1000"), Bank: "-", Unfreeze: true, Sequence: 2})
+	vote, _ := SignReassignmentVote(testSigner("alice"), "alice", Reassignment{Name: "n", PreviousAmount: rational("0.5"), NewAmount: rational("1000"), Bank: "-", Unfreeze: true, Sequence: 2, LastBlockID: 77})
 	if !signing.VerifyBase64(scheme, network, key, signing.DomainReassignmentVote, vote.Signature,
-		[]byte("n"), []byte("0.5"), []byte("1000"), nil, []byte("-"), []byte("0"), []byte("1"), []byte("2")) {
+		[]byte("n"), []byte("0.5"), []byte("1000"), nil, []byte("-"), []byte("0"), []byte("1"), []byte("2"), []byte("77")) {
 		t.Error(`a ⅔ action's vote from 0.5 to 1000 is not signed over "0.5" and "1000", in the spec 4.8 field order`)
 	}
 

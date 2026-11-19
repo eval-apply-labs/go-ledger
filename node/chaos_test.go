@@ -644,9 +644,9 @@ func TestChaosGovernanceCycleReplayStaysInert(t *testing.T) {
 
 	// certificate: every validator signs (loss means votes may need the gossip pool to converge).
 	makeCertificate := func(newParameters ledger.LedgerParameters, previousParametersDigest [32]byte, sequence int64) ledger.ParameterChange {
-		change := ledger.ParameterChange{NewParameters: newParameters, PreviousParametersDigest: previousParametersDigest, Sequence: sequence}
+		change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: newParameters, PreviousParametersDigest: previousParametersDigest, Sequence: sequence}
 		for _, name := range cluster.names {
-			vote, err := ledger.SignParameterVote(testSigner(name), name, newParameters, previousParametersDigest, sequence)
+			vote, err := ledger.SignParameterVote(testSigner(name), name, ledger.ParameterChange{NewParameters: newParameters, PreviousParametersDigest: previousParametersDigest, Sequence: sequence, LastBlockID: testLastBlockID})
 			if err != nil {
 				t.Fatal(err)
 			}

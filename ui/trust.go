@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"slices"
@@ -177,7 +176,7 @@ func (wallet *Wallet) nodeCheckpoint() (checkpoint node.Checkpoint, reached bool
 	if response.StatusCode >= 300 {
 		return node.Checkpoint{}, false, fmt.Errorf("the node answered its checkpoint with %s", response.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, node.MaxCheckpointBytes)).Decode(&checkpoint); err != nil {
+	if err := json.NewDecoder(node.BoundedJSON(response.Body, node.MaxCheckpointBytes)).Decode(&checkpoint); err != nil {
 		return node.Checkpoint{}, true, err
 	}
 	return checkpoint, true, nil
@@ -244,7 +243,7 @@ func (wallet *Wallet) verifyUnderPin(checkpoint node.Checkpoint, source string) 
 		if name != "" {
 			wallet.saved.LastName = name
 		}
-		wallet.saveState()
+		wallet.saveStateOrLog()
 	}
 	wallet.newestCheckpoint, wallet.newestSource = &checkpoint, source
 	return checkpoint, nil

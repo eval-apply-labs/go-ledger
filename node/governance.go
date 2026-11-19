@@ -12,8 +12,8 @@ import (
 	"github.com/eval-apply-labs/go-ledger/ledger"
 )
 
-// parameterChangeKey identifies a parameter change by its new parameters, the parameter state it amends
-// and its governance sequence; the pool holds one certificate per change, and relay dedups on it. The
+// parameterChangeKey identifies a parameter change by its new parameters, the parameter state it amends,
+// its governance sequence and its last block, all that its votes sign; the pool holds one certificate per change, and relay dedups on it. The
 // FULL new profile is keyed (its digest), not just the cost — two changes sharing a cost but differing
 // in timing or bounds are different changes and must not share a slot.
 func parameterChangeKey(change ledger.ParameterChange) string {
@@ -22,6 +22,8 @@ func parameterChangeKey(change ledger.ParameterChange) string {
 	hasher.Write(newParametersDigest[:])
 	hasher.Write(change.PreviousParametersDigest[:])
 	hasher.Write([]byte(strconv.FormatInt(change.Sequence, 10)))
+	hasher.Write([]byte{':'})
+	hasher.Write([]byte(strconv.FormatInt(change.LastBlockID, 10)))
 	return hex.EncodeToString(hasher.Sum(nil))
 }
 
@@ -52,7 +54,7 @@ func (node *Node) addParameterVotes(change ledger.ParameterChange) (bool, error)
 	if found && slices.Equal(pooled.Votes, change.Votes) {
 		return false, nil // a relayed copy: it costs no signature check
 	}
-	if !change.Valid(node.config.Chain.Scheme, node.config.Chain.NetworkID, validators, node.state.Parameters, node.state.GovernanceSequence) {
+	if !change.Valid(node.config.Chain.Scheme, node.config.Chain.NetworkID, validators, node.state) {
 		return false, errors.New("it amends other parameters or another governance sequence than those in force, its new parameters break a bound, or its votes do not verify or do not reach the ⅔ quorum of the current validators")
 	}
 	if !found && len(node.parameterCertificatePool) >= maxPooledCertificates {
@@ -75,7 +77,7 @@ func (node *Node) pendingParameterChange() *ledger.ParameterChange {
 	// reproducible across nodes and replays when two changes reach quorum at once.
 	for _, key := range slices.Sorted(maps.Keys(node.parameterCertificatePool)) {
 		change := currentParameterVoters(*node.parameterCertificatePool[key], currentValidators)
-		if change.Valid(node.config.Chain.Scheme, node.config.Chain.NetworkID, currentValidators, node.state.Parameters, node.state.GovernanceSequence) {
+		if change.Valid(node.config.Chain.Scheme, node.config.Chain.NetworkID, currentValidators, node.state) {
 			return &change
 		}
 	}
@@ -140,6 +142,7 @@ func parametersView(parameters ledger.LedgerParameters) ParametersView {
 // power of its voters among the current validators.
 type ParameterProposalView struct {
 	NewParameters ParametersView `json:"newParameters"`
+	LastBlockID   int64          `json:"lastBlockId"` // the last block that may carry it
 	VotedPower    int64          `json:"votedPower"`
 	Reached       bool           `json:"reached"`       // votes already meet the > ⅔ quorum
 	AmendsCurrent bool           `json:"amendsCurrent"` // still amends the parameters in force
@@ -156,6 +159,7 @@ type ReassignmentView struct {
 	Bank           string   `json:"bank"`   // "" leaves the bank of record; "-" sets none
 	Freeze         bool     `json:"freeze"`
 	Unfreeze       bool     `json:"unfreeze"`
+	LastBlockID    int64    `json:"lastBlockId"` // the last block that may carry it
 	VotedPower     int64    `json:"votedPower"`
 	Reached        bool     `json:"reached"`
 	AmendsCurrent  bool     `json:"amendsCurrent"` // still fits the state in force
@@ -183,6 +187,7 @@ func (node *Node) governanceView() GovernanceView {
 		votedPower := tallyVoters(validators, voters)
 		view.ParameterProposals = append(view.ParameterProposals, ParameterProposalView{
 			NewParameters: parametersView(change.NewParameters),
+			LastBlockID:   change.LastBlockID,
 			VotedPower:    votedPower,
 			Reached:       votedPower >= validators.Quorum(),
 			AmendsCurrent: change.PreviousParametersDigest == currentParametersDigest,
@@ -201,6 +206,7 @@ func (node *Node) governanceView() GovernanceView {
 			Bank:           reassignment.Bank,
 			Freeze:         reassignment.Freeze,
 			Unfreeze:       reassignment.Unfreeze,
+			LastBlockID:    reassignment.LastBlockID,
 			VotedPower:     votedPower,
 			Reached:        votedPower >= validators.Quorum(),
 			AmendsCurrent:  reassignment.FitsState(node.state) == nil,
@@ -237,11 +243,11 @@ func tallyVoters(validators *consensus.ValidatorSet, voters []string) int64 {
 
 // pruneParameterCertificates drops the certificates that can no longer enact: those amending a
 // superseded governance sequence (a governance action has since applied) or a different parameter
-// state.
+// state, and those whose last block has passed.
 func (node *Node) pruneParameterCertificates() {
 	currentDigest := node.state.Parameters.Digest()
 	for key, change := range node.parameterCertificatePool {
-		if change.Sequence != node.state.GovernanceSequence || change.PreviousParametersDigest != currentDigest {
+		if change.Sequence != node.state.GovernanceSequence || change.PreviousParametersDigest != currentDigest || node.height() > change.LastBlockID {
 			delete(node.parameterCertificatePool, key)
 		}
 	}

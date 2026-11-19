@@ -445,11 +445,11 @@ func TestCertificateRefusalAnswers409(t *testing.T) {
 
 	raised := genesis.Parameters
 	raised.TransactionCost = rational("0.2")
-	change := ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: genesis.Parameters.Digest()}
+	change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: raised, PreviousParametersDigest: genesis.Parameters.Digest()}
 	if status, reason := post("/hdls/parameter-vote", change); status != http.StatusConflict || !strings.Contains(reason, "do not reach the ⅔ quorum") {
 		t.Errorf("a parameter change without votes was answered %d %q, want 409 with the reason", status, reason)
 	}
-	parameterVote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", raised, change.PreviousParametersDigest, 0)
+	parameterVote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: change.PreviousParametersDigest, Sequence: 0, LastBlockID: testLastBlockID})
 	change.Votes = []ledger.ParameterVote{parameterVote}
 	for range 2 { // a repeat of a pooled certificate is accepted again
 		if status, reason := post("/hdls/parameter-vote", change); status != http.StatusAccepted {
@@ -457,7 +457,7 @@ func TestCertificateRefusalAnswers409(t *testing.T) {
 		}
 	}
 
-	seizure := ledger.Reassignment{Name: "coop", PreviousAmount: rational("11"), NewAmount: rational("0")} // the coop holds 10
+	seizure := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "coop", PreviousAmount: rational("11"), NewAmount: rational("0")} // the coop holds 10
 	reassignmentVote, _ := ledger.SignReassignmentVote(testSigner("validator"), "validator", seizure)
 	seizure.Votes = []ledger.ReassignmentVote{reassignmentVote}
 	if status, reason := post("/hdls/reassignment-vote", seizure); status != http.StatusConflict || !strings.Contains(reason, "its previous amount is not the balance the name holds") {
@@ -580,4 +580,37 @@ func TestZeroBlockIntervalDoesNotRecurse(t *testing.T) {
 	keepBusy(t, "validator", node)
 	waitFor(t, 4*time.Second, func() bool { return node.Snapshot().Height >= 20 },
 		"a solo validator with a zero interval should commit freely (and not crash)")
+}
+
+// The operator port answers programs, not web pages: a request with a browser's mark of a page gets 403
+// on every route, and the same request without it is served. An address typed into a browser is served.
+func TestOperatorPortRefusesAWebPage(t *testing.T) {
+	genesis := testGenesis([]ledger.Account{testAccount("validator", "100")}, time.Hour, 0)
+	node := New(testConfig(staticChain("validator"), "validator", genesis), &recordingTransport{})
+	node.Start()
+	defer node.Stop()
+	handler := NewServer(node).Handler()
+	for _, test := range []struct {
+		method, path string
+		headers      map[string]string
+		refused      bool
+	}{
+		{http.MethodGet, "/hdls/status", nil, false},
+		{http.MethodGet, "/hdls/status", map[string]string{"Sec-Fetch-Site": "none"}, false},
+		{http.MethodGet, "/hdls/accounts", map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
+		{http.MethodGet, "/hdls/accounts", map[string]string{"Sec-Fetch-Site": "same-origin"}, true}, // a page that rebound its name to this port
+		{http.MethodPost, "/hdls/bundle", map[string]string{"Sec-Fetch-Site": "same-site"}, true},
+		{http.MethodPost, "/hdls/pay", map[string]string{"Origin": "http://evil.example"}, true}, // a browser that sends no fetch data
+		{http.MethodPost, "/hdls/checkpoint", map[string]string{"Origin": "null"}, true},
+	} {
+		request := httptest.NewRequest(test.method, test.path, strings.NewReader("{}"))
+		for header, value := range test.headers {
+			request.Header.Set(header, value)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if refused := recorder.Code == http.StatusForbidden; refused != test.refused {
+			t.Errorf("%s %s with %v: status %d, refused %v, want %v", test.method, test.path, test.headers, recorder.Code, refused, test.refused)
+		}
+	}
 }

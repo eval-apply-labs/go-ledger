@@ -87,27 +87,31 @@ func TestNegativeTransactionCostDoesNotMint(t *testing.T) {
 	}
 }
 
-// Pins the overdraw ban's full consequence (design decision, findings.md): a payer whose payments
-// in ONE block together overdraw is banned, and the ban destroys the payer's ENTIRE balance — the
-// account stays at zero (a name is never deleted), the payee receives nothing, supply drops by exactly
-// the destroyed balance. This is the most counter-intuitive deliberate behaviour in the ledger; a
-// future "fix" relaxing it must be a conscious choice, not an accident. (The two payments differ in
-// Comment: identical content would collapse to one and not overdraw.)
-func TestOverdrawBanDestroysPayerBalance(t *testing.T) {
+// A payer whose payments in one block together overdraw pays nothing in it and keeps its balance: the
+// payee receives nothing, and the supply is unchanged. OverdrawingPayers names it, for the block to
+// freeze. (The two payments differ in Comment: identical content would collapse to one and not overdraw.)
+func TestOverdrawCancelsThePayersPayments(t *testing.T) {
 	accounts := []Account{{Name: "a", Amount: rational("10")}, {Name: "b", Amount: rational("5")}}
 	before := total(accounts)
-	after := ProcessPayments(accounts, []Payment{
+	overdraw := []Payment{
 		{From: "a", To: "b", Amount: rational("6")},
 		{From: "a", To: "b", Amount: rational("6"), Comment: "second"},
-	}, rational("0.1"))
-	if len(after) != 2 || after[0].Name != "a" || after[0].Amount.Sign() != 0 {
-		t.Fatalf("the banned payer must stay, at zero: %v", after)
+	}
+	after := ProcessPayments(accounts, overdraw, rational("0.1"))
+	if len(after) != 2 || after[0].Name != "a" || after[0].Amount.Cmp(rational("10")) != 0 {
+		t.Fatalf("the overdrawing payer must keep its 10: %v", after)
 	}
 	if balance(after, "b").Cmp(rational("5")) != 0 {
-		t.Errorf("b = %s, want 5 (a banned payer's payments must not pay out)", balance(after, "b").FloatString(2))
+		t.Errorf("b = %s, want 5 (an overdrawing payer's payments must not pay out)", balance(after, "b").FloatString(2))
 	}
-	if destroyed := new(big.Rat).Sub(before, total(after)); destroyed.Cmp(rational("10")) != 0 {
-		t.Errorf("supply dropped by %s, want exactly the banned payer's balance (10)", destroyed.FloatString(2))
+	if total(after).Cmp(before) != 0 {
+		t.Errorf("the supply moved from %s to %s", before.FloatString(2), total(after).FloatString(2))
+	}
+	if payers := OverdrawingPayers(accounts, overdraw, rational("0.1")); len(payers) != 1 || !payers["a"] {
+		t.Errorf("the overdrawing payers are %v, want a alone", payers)
+	}
+	if payers := OverdrawingPayers(accounts, overdraw[:1], rational("0.1")); len(payers) != 0 {
+		t.Errorf("one payment within the balance overdraws: %v", payers)
 	}
 }
 
@@ -143,10 +147,10 @@ func TestNormalPaymentStillWorks(t *testing.T) {
 	}
 }
 
-// The ban destroys exactly the payer's pre-block balance and cancels its payments. Credits the payer
-// receives in the same block land as usual (they used to restore its whole balance), and the payer
-// keeps its account — name, key, delegation, address — at whatever those credits bring.
-func TestOverdrawBanSemantics(t *testing.T) {
+// An overdraw cancels the payer's payments and nothing else. Credits the payer receives in the same
+// block land as usual, on the balance it had, and the payer keeps its account: name, key, delegation,
+// address. A credit from another overdrawing payer does not land.
+func TestOverdrawSemantics(t *testing.T) {
 	overdraw := []Payment{
 		{From: "a", To: "b", Amount: rational("6")},
 		{From: "a", To: "b", Amount: rational("6"), Comment: "second"},
@@ -156,19 +160,19 @@ func TestOverdrawBanSemantics(t *testing.T) {
 		credits []Payment
 		want    string // a's balance afterwards
 	}{
-		{"no credit", nil, "0"},
-		{"credited", []Payment{{From: "c", To: "a", Amount: rational("0.3")}}, "0.2"},
-		{"credit of exactly the cost", []Payment{{From: "c", To: "a", Amount: rational("0.1")}}, "0"},
-		{"credit from another banned payer", []Payment{
+		{"no credit", nil, "10"},
+		{"credited", []Payment{{From: "c", To: "a", Amount: rational("0.3")}}, "10.2"},
+		{"credit of exactly the cost", []Payment{{From: "c", To: "a", Amount: rational("0.1")}}, "10"},
+		{"credit from another overdrawing payer", []Payment{
 			{From: "d", To: "a", Amount: rational("0.9")},
 			{From: "d", To: "a", Amount: rational("0.9"), Comment: "second"},
-		}, "0"},
+		}, "10"},
 	} {
 		payer := Account{Name: "a", PublicKey: "key-a", Amount: rational("10"), Delegate: "v1", PublicAddress: "http://a", IPAddresses: []string{"10.0.0.1"}}
 		accounts := []Account{payer, {Name: "b", Amount: rational("5")}, {Name: "c", Amount: rational("5")}, {Name: "d", Amount: rational("1")}}
 		after := ProcessPayments(accounts, append(append([]Payment(nil), overdraw...), testCase.credits...), rational("0.1"))
 		if balance(after, "b").Cmp(rational("5")) != 0 {
-			t.Errorf("%s: b = %s, want 5 (a banned payer's payments must not pay out)", testCase.name, balance(after, "b").FloatString(2))
+			t.Errorf("%s: b = %s, want 5 (an overdrawing payer's payments must not pay out)", testCase.name, balance(after, "b").FloatString(2))
 		}
 		payerAfter := after[0]
 		switch {

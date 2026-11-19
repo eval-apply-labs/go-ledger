@@ -1,10 +1,14 @@
 == files changed: removed signing/mldsa65*.go (3), added signing/ed25519.go signing/ed25519_test.go 
 == ML-DSA-65 named in Go code outside comments: 
 == vet and build: ok
-ok  	github.com/eval-apply-labs/go-ledger/cmd/demo	0.009s
-ok  	github.com/eval-apply-labs/go-ledger/cmd/server	0.429s
-ok  	github.com/eval-apply-labs/go-ledger/consensus	3.124s
-ok  	github.com/eval-apply-labs/go-ledger/ledger	1.112s
-ok  	github.com/eval-apply-labs/go-ledger/node	64.776s
-ok  	github.com/eval-apply-labs/go-ledger/signing	0.758s
-ok  	github.com/eval-apply-labs/go-ledger/ui	8.401s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/demo	0.010s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/fetcher	0.058s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/keygen	0.922s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/quickstart	3.067s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/server	0.226s
+ok  	github.com/eval-apply-labs/go-ledger/cmd/signer	10.673s
+ok  	github.com/eval-apply-labs/go-ledger/consensus	2.850s
+ok  	github.com/eval-apply-labs/go-ledger/ledger	1.197s
+ok  	github.com/eval-apply-labs/go-ledger/node	96.401s
+ok  	github.com/eval-apply-labs/go-ledger/signing	4.823s
+ok  	github.com/eval-apply-labs/go-ledger/ui	12.967s

@@ -65,9 +65,10 @@ func TestApplyBlockRejectsWrongPreviousState(t *testing.T) {
 
 // A payment larger than its payer's pre-block balance never enters a block: ProposeBlock skips it and
 // ApplyBlock rejects a block a dishonest proposer built with it. One such payment (a typo the payer's
-// own reference node refused but kept) used to ban the payer and destroy its whole balance. Same-block
+// own reference node refused but kept) must not freeze the payer. Same-block
 // credits do not count, a name with no account has nothing, and two payments that each fit but
-// together overdraw — two signings — still ban.
+// together overdraw, two signings, are carried: the block moves neither, keeps the payer's balance and
+// freezes the payer, which takes its pending change with it.
 func TestLoneOverBalancePaymentNeverEntersABlock(t *testing.T) {
 	previousState := buildLedgerState(3, []Account{namedAccount("victim", "10"), namedAccount("payee", "50"), seatedAccount()}, rational("0.1"))
 	for name, lone := range map[string][]Payment{
@@ -88,8 +89,15 @@ func TestLoneOverBalancePaymentNeverEntersABlock(t *testing.T) {
 		return payment
 	}
 	block := ProposeBlock(testChain(), previousState, zeroHash, zeroHash, BlockContent{Payments: []Payment{pay("a"), pay("b")}})
-	if next, err := ApplyBlock(testChain(), previousState, zeroHash, block); err != nil || len(block.Content.Payments) != 2 || balance(next.Accounts, "victim").Sign() != 0 {
-		t.Fatal("two payments that each fit but together overdraw must still be carried and ban the payer")
+	next, err := ApplyBlock(testChain(), previousState, zeroHash, block)
+	if err != nil || len(block.Content.Payments) != 2 {
+		t.Fatalf("two payments that each fit but together overdraw must still be carried: %d carried, %v", len(block.Content.Payments), err)
+	}
+	if victim, _ := FindAccount(next.Accounts, "victim"); !victim.Frozen || victim.Amount.Cmp(rational("10")) != 0 || balance(next.Accounts, "payee").Cmp(rational("50")) != 0 {
+		t.Errorf("after the overdraw the victim is %+v and the payee holds %s; want the victim frozen with its 10, and the payee's 50 unchanged", victim, balance(next.Accounts, "payee").FloatString(2))
+	}
+	if payee, _ := FindAccount(next.Accounts, "payee"); payee.Frozen {
+		t.Error("the overdraw froze the payee")
 	}
 }
 
@@ -219,5 +227,33 @@ func TestEachBlockNamesTheNextSigningSet(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An overdraw by the one seated name cannot freeze it: a state that seats no name is invalid (rule 24),
+// so the proposer leaves out of the pair what keeps the name seated, and a block built with both is
+// refused.
+func TestOverdrawNeverFreezesTheLastSeatedName(t *testing.T) {
+	seat := seatedAccount()
+	seat.Amount = rational("10")
+	previousState := buildLedgerState(3, []Account{seat, namedAccount("payee", "0")}, rational("0.1"))
+	pay := func(comment string) Payment {
+		payment, _ := SignPayment(testSigner("seat"), Payment{From: "seat", To: "payee", Amount: rational("6"), Comment: comment, BlockID: 4})
+		return payment
+	}
+	pair := []Payment{pay("a"), pay("b")}
+	block := ProposeBlock(testChain(), previousState, zeroHash, zeroHash, BlockContent{Payments: pair})
+	next, err := ApplyBlock(testChain(), previousState, zeroHash, block)
+	if err != nil || len(block.Content.Payments) != 1 {
+		t.Fatalf("the proposer carried %d of the pair (%v), want 1", len(block.Content.Payments), err)
+	}
+	if seatAfter, _ := FindAccount(next.Accounts, "seat"); seatAfter.Frozen || seatAfter.Amount.Cmp(rational("4")) != 0 {
+		t.Errorf("the seated name is %+v, want it unfrozen with 4", seatAfter)
+	}
+	frozenState := applyContent(previousState, testChain().ValidatorRule.SetFor(previousState), BlockContent{Payments: pair})
+	forged := Block{Height: 4, ValidatorsHash: signingSetHash(testChain(), previousState), NextValidatorsHash: signingSetHash(testChain(), frozenState),
+		Content: BlockContent{Payments: pair}, StateDigest: frozenState.Digest()}
+	if _, err := ApplyBlock(testChain(), previousState, zeroHash, forged); err == nil {
+		t.Error("a block whose overdraw freezes the one seated name was accepted")
 	}
 }

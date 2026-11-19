@@ -81,9 +81,11 @@ func TestBlockHashCoversEveryPart(t *testing.T) {
 		"the vote evidence":     func(changed *Block) { changed.Content.VoteEvidence = []consensus.VoteEvidence{{Name: "cheat"}} },
 		"the proposal evidence": func(changed *Block) { changed.Content.ProposalEvidence = []consensus.ProposalEvidence{{Name: "cheat"}} },
 		"the parameter change": func(changed *Block) {
-			changed.Content.ParameterChange = &ParameterChange{NewParameters: DefaultParameters()}
+			changed.Content.ParameterChange = &ParameterChange{LastBlockID: testLastBlockID, NewParameters: DefaultParameters()}
 		},
-		"the reassignment":          func(changed *Block) { changed.Content.Reassignment = &Reassignment{Name: "alice"} },
+		"the reassignment": func(changed *Block) {
+			changed.Content.Reassignment = &Reassignment{LastBlockID: testLastBlockID, Name: "alice"}
+		},
 		"the payments, all of them": func(changed *Block) { changed.Content.Payments = nil },
 	} {
 		changed := block

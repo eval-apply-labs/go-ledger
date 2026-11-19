@@ -173,9 +173,9 @@ func paymentIntakeError(view *committedView, payment ledger.Payment) error {
 //
 // The load-bearing check is the overdraw guardrail — a payment is refused, with no receipt, if the
 // payer's pending outgoing (pendingOutgoing: its pooled payments and fees) plus this payment exceeds its
-// committed balance. The ledger's response to an overdraw inside a committed block is deliberately
-// harsh (the payer is banned and its balance destroyed — see ledger.ProcessPayments); with every honest
-// intake refusing up front, an honest user cannot stumble into that, and a banned overdraw in a
+// committed balance. A committed block that overdraws a payer freezes its name (see
+// ledger.OverdrawingPayers); with every honest
+// intake refusing up front, an honest user cannot stumble into that, and an overdraw in a
 // committed block can only mean a misused/cloned key or a proposer that bypassed intake. Refused payments are also not relayed, so junk
 // doesn't propagate. The guard is against this node's local view (committed balance + its own pending
 // pool); pending incoming credits don't count, so it is conservative.

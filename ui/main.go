@@ -17,8 +17,10 @@
 package main
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,6 +31,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/eval-apply-labs/go-ledger/consensus"
 	"github.com/eval-apply-labs/go-ledger/ledger"
@@ -115,7 +118,40 @@ func requirePassword(password string, next http.Handler) http.Handler {
 	})
 }
 
-type handler struct{ wallet *Wallet }
+type handler struct {
+	wallet *Wallet
+	// reviewNumber is the number of the payment review the wallet showed last and nothing has signed
+	// yet, "" for none (newReview, takeReview), under reviewMutex.
+	reviewMutex  sync.Mutex
+	reviewNumber string
+}
+
+// newReview numbers the payment review a page is about to show. The page's form carries the number, and
+// signing takes it (takeReview), so one review signs one payment: a second click of its button, or the
+// form sent again from the browser's history, signs no second payment. Only the last review shown counts.
+func (walletHandler *handler) newReview() string {
+	number := make([]byte, 16)
+	rand.Read(number) // crypto/rand: it does not fail
+	walletHandler.reviewMutex.Lock()
+	defer walletHandler.reviewMutex.Unlock()
+	walletHandler.reviewNumber = hex.EncodeToString(number)
+	return walletHandler.reviewNumber
+}
+
+// takeReview reports whether number is the review shown last and still unused, and uses it up.
+func (walletHandler *handler) takeReview(number string) bool {
+	walletHandler.reviewMutex.Lock()
+	defer walletHandler.reviewMutex.Unlock()
+	if number == "" || number != walletHandler.reviewNumber {
+		return false
+	}
+	walletHandler.reviewNumber = ""
+	return true
+}
+
+// errReviewUsed is what a sign step answers when its review was used already, or is not the last shown.
+const errReviewUsed = "nothing was signed: this review was used already, or is not the last one the wallet showed. " +
+	"If you pressed the button twice, the first press signed the payment. Check your balance before you pay again"
 
 // routes is the wallet's HTTP surface. Every route sits behind guard: the mutating ones auto-sign
 // with the local key, so a page the user merely visits must not be able to submit a payment, a freeze,
@@ -179,6 +215,21 @@ func sameOrigin(request *http.Request, listen string) bool {
 	return source != "" && err == nil && sourceURL.Host == request.Host
 }
 
+// ownText is the text a page shows for the wallet's own redirect to it (?msg= or ?err=), and "" for a
+// request that did not come from the wallet's pages: the browser labels it cross-site, or its Referer
+// names no page of the wallet. A read is open to any link (sameOrigin), and a link from another site
+// could otherwise write its own words into the wallet's page, as the wallet's.
+func ownText(request *http.Request, key string) string {
+	switch request.Header.Get("Sec-Fetch-Site") {
+	case "cross-site", "same-site":
+		return ""
+	}
+	if referer, err := url.Parse(request.Header.Get("Referer")); err != nil || referer.Host != request.Host {
+		return ""
+	}
+	return request.URL.Query().Get(key)
+}
+
 // ownHost reports whether host (a Host header) names the wallet on its -listen port: the listen host
 // itself, localhost or a loopback address, or, when listening on every interface, any IP address
 // (the operator then reaches it by address). Any other host name is refused: it is how a
@@ -220,6 +271,7 @@ type pageData struct {
 	Banks         bankCheck // what the other banks' nodes say about that state (checkOtherBanks)
 	Accounts      []accountRow
 	Review        *paymentReview // a payment to confirm before it is signed
+	ReviewNumber  string         // the number the review's form carries back to sign (newReview)
 	Saved         *savedPayment  // a payment signed and saved as text, to carry to a bank (Wallet.SavePayment)
 	ConfirmFreeze bool           // the freeze button was pressed: confirm before it signs
 	Message       string
@@ -240,7 +292,7 @@ func (walletHandler *handler) index(responseWriter http.ResponseWriter, request 
 		return
 	}
 	checkpoint, keptFrom, err := walletHandler.wallet.newestVerifiedState()
-	walletHandler.render(responseWriter, request, pageData{KeptFrom: keptFrom, Message: request.URL.Query().Get("msg"), Error: request.URL.Query().Get("err")}, checkpoint, err)
+	walletHandler.render(responseWriter, request, pageData{KeptFrom: keptFrom, Message: ownText(request, "msg"), Error: ownText(request, "err")}, checkpoint, err)
 }
 
 // send reviews a payment (the default step): the page shows the payee's name and bank of record from the
@@ -262,6 +314,10 @@ func (walletHandler *handler) send(responseWriter http.ResponseWriter, request *
 		checkpoint, keptFrom, err := walletHandler.wallet.newestVerifiedState()
 		data := pageData{KeptFrom: keptFrom}
 		if err == nil && step == "save" {
+			if !walletHandler.takeReview(request.FormValue("review")) {
+				http.Redirect(responseWriter, request, "/?err="+url.QueryEscape(errReviewUsed), http.StatusSeeOther)
+				return
+			}
 			if _, saveErr := walletHandler.wallet.SavePayment(checkpoint, request.FormValue("to"), request.FormValue("amount")); saveErr != nil {
 				http.Redirect(responseWriter, request, "/?err="+url.QueryEscape(saveErr.Error()), http.StatusSeeOther)
 				return
@@ -274,9 +330,13 @@ func (walletHandler *handler) send(responseWriter http.ResponseWriter, request *
 				http.Redirect(responseWriter, request, "/?err="+url.QueryEscape(reviewErr.Error()), http.StatusSeeOther)
 				return
 			}
-			data.Review = &review
+			data.Review, data.ReviewNumber = &review, walletHandler.newReview()
 		}
 		walletHandler.render(responseWriter, request, data, checkpoint, err)
+		return
+	}
+	if !walletHandler.takeReview(request.FormValue("review")) {
+		http.Redirect(responseWriter, request, "/?err="+url.QueryEscape(errReviewUsed), http.StatusSeeOther)
 		return
 	}
 	receipt, verified, err := walletHandler.wallet.Send(request.FormValue("to"), request.FormValue("amount"))
@@ -432,7 +492,7 @@ func (walletHandler *handler) requests(responseWriter http.ResponseWriter, reque
 		return
 	}
 	data := requestsPageData{PublicKey: wallet.PublicKey(), Fingerprint: fingerprint(wallet.PublicKey()), HashName: hashName(wallet.PublicKey()),
-		Lead: defaultRequestLead, MaxLead: node.MaxRequestLookahead, Message: request.URL.Query().Get("msg"), Error: request.URL.Query().Get("err")}
+		Lead: defaultRequestLead, MaxLead: node.MaxRequestLookahead, Message: ownText(request, "msg"), Error: ownText(request, "err")}
 	checkpoint, err := wallet.verifiedState()
 	if err == nil && request.Method == http.MethodPost {
 		var made requestStep
@@ -475,7 +535,7 @@ type adminPageData struct {
 
 func (walletHandler *handler) admin(responseWriter http.ResponseWriter, request *http.Request) {
 	checkpoint, err := walletHandler.wallet.verifiedState()
-	walletHandler.renderAdmin(responseWriter, adminPageData{Message: request.URL.Query().Get("msg"), Error: request.URL.Query().Get("err")}, checkpoint, err)
+	walletHandler.renderAdmin(responseWriter, adminPageData{Message: ownText(request, "msg"), Error: ownText(request, "err")}, checkpoint, err)
 }
 
 // renderAdmin shows the admin page: the node's governance view, around what a vote step put in data.
@@ -510,6 +570,7 @@ func (walletHandler *handler) proposeParameter(responseWriter http.ResponseWrite
 			MaxMessageBytes: request.FormValue("maxMessageBytes"), NewKeyFee: request.FormValue("newKeyFee"),
 			ChangeDelayBlocks: request.FormValue("changeDelayBlocks"), RetainBlocks: request.FormValue("retainBlocks"),
 			MaxPaymentAmount: request.FormValue("maxPaymentAmount"), MaxAccountBalance: request.FormValue("maxAccountBalance"),
+			LastBlockID: request.FormValue("lastBlock"),
 		})
 	}, walletHandler.wallet.SignParameters, walletHandler.wallet.SubmitParameters)
 }
@@ -517,7 +578,7 @@ func (walletHandler *handler) proposeParameter(responseWriter http.ResponseWrite
 func (walletHandler *handler) voteReassignment(responseWriter http.ResponseWriter, request *http.Request) {
 	walletHandler.vote(responseWriter, request, func(checkpoint node.Checkpoint) (voteDraft, error) {
 		return walletHandler.wallet.DraftReassignment(checkpoint, nameActionForm{Name: request.FormValue("name"), NewAmount: request.FormValue("amount"),
-			NewKey: request.FormValue("newKey"), Bank: request.FormValue("bank"), Freeze: request.FormValue("freeze")})
+			NewKey: request.FormValue("newKey"), Bank: request.FormValue("bank"), Freeze: request.FormValue("freeze"), LastBlockID: request.FormValue("lastBlock")})
 	}, walletHandler.wallet.SignReassignment, walletHandler.wallet.SubmitReassignment)
 }
 

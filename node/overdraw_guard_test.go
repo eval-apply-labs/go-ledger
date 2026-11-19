@@ -10,7 +10,7 @@ import (
 
 // The intake guardrail: a payment that would overdraw the payer's balance — counting outgoing
 // already promised in the mempool — is refused with no receipt, so an honest user can't stumble
-// into the ledger's overdraw ban (which destroys the payer's whole balance) by double-sending.
+// into the ledger's overdraw freeze (ledger.OverdrawingPayers) by double-sending.
 func TestIntakeRefusesOverdraw(t *testing.T) {
 	genesis := testGenesis([]ledger.Account{selfDelegated("founder", "1000"), testAccount("stranger", "0")}, 5*time.Second, 50*time.Millisecond)
 	node := New(testConfig(dynamicChain("100"), "founder", genesis), NewHTTPTransport(nil))
@@ -84,7 +84,7 @@ func TestIntakeRefusesAPaymentToAnUnknownOrFrozenName(t *testing.T) {
 
 // After a commit changes balances under the pool (payments admitted by other nodes, a reassignment),
 // pending payments that now overdraw are dropped, in arrival order, keeping the invariant that
-// this node can never propose a block the ledger would answer with an overdraw ban (see
+// this node can never propose a block the ledger would answer by freezing the payer (see
 // reconcilePools). A dropped payment is forgotten, so it can come back once the balance allows.
 func TestMempoolDropsOverdrawnOnBalanceDrop(t *testing.T) {
 	genesis := testGenesis([]ledger.Account{testAccount("alice", "1000"), testAccount("bob", "0"), testAccount("carol", "0")}, time.Hour, time.Hour)

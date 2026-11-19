@@ -58,14 +58,15 @@ func parameterVoteFields(parameters ledger.LedgerParameters, previousParametersD
 		[]byte(strconv.FormatInt(parameters.MaxMessageBytes, 10)), []byte(ledger.FormatAmount(parameters.NewKeyFee)),
 		[]byte(strconv.FormatInt(parameters.ChangeDelayBlocks, 10)), []byte(strconv.FormatInt(parameters.RetainBlocks, 10)),
 		[]byte(ledger.FormatAmount(parameters.MaxPaymentAmount)), []byte(ledger.FormatAmount(parameters.MaxAccountBalance)),
-		previousParametersDigest[:], []byte(strconv.FormatInt(sequence, 10))}
+		previousParametersDigest[:], []byte(strconv.FormatInt(sequence, 10)), []byte(strconv.FormatInt(testLastBlockID, 10))}
 }
 
 func reassignmentVoteFields(reassignment ledger.Reassignment) [][]byte {
 	flag := map[bool][]byte{true: []byte("1"), false: []byte("0")}
 	return [][]byte{[]byte(reassignment.Name), []byte(ledger.FormatAmount(reassignment.PreviousAmount)),
 		[]byte(ledger.FormatAmount(reassignment.NewAmount)), []byte(reassignment.NewKey), []byte(reassignment.Bank),
-		flag[reassignment.Freeze], flag[reassignment.Unfreeze], []byte(strconv.FormatInt(reassignment.Sequence, 10))}
+		flag[reassignment.Freeze], flag[reassignment.Unfreeze], []byte(strconv.FormatInt(reassignment.Sequence, 10)),
+		[]byte(strconv.FormatInt(reassignment.LastBlockID, 10))}
 }
 
 // testMessages is one message of each kind the bank signs, in its name.
@@ -102,7 +103,7 @@ func newTestMessages(t *testing.T) testMessages {
 		freeze:     ledger.NameRequest{Kind: ledger.FreezeKind, Name: testBank, Requestor: testBank, BlockID: 9},
 		accountUpdate: ledger.AccountUpdate{Name: testBank, Description: "the bank", PublicAddress: "https://bank-a.example.org",
 			IPAddresses: []string{"203.0.113.10", "2001:db8::10"}, TLSKeys: []string{strings.Repeat("0d", 32)}, BlockID: 9},
-		reassignment: ledger.Reassignment{Name: "carol", PreviousAmount: big.NewRat(5, 1), NewAmount: big.NewRat(0, 1),
+		reassignment: ledger.Reassignment{LastBlockID: testLastBlockID, Name: "carol", PreviousAmount: big.NewRat(5, 1), NewAmount: big.NewRat(0, 1),
 			Bank: ledger.ClearField, Freeze: true, Sequence: 4},
 	}
 }
@@ -180,7 +181,7 @@ func TestEachDomainsSignatureVerifiesAsTheCodeChecksIt(t *testing.T) {
 	reassignmentVote := ledger.ReassignmentVote{Validator: testBank,
 		Signature: signer.signature(t, "admin", signing.DomainReassignmentVote, reassignmentVoteFields(messages.reassignment))}
 	if !ledger.VerifyPayment(scheme, networkID, publicKey, payment) || !ledger.VerifyAccountUpdate(scheme, networkID, publicKey, accountUpdate) ||
-		!ledger.VerifyParameterVote(scheme, networkID, publicKey, parameters, previousDigest, 3, parameterVote) ||
+		!ledger.VerifyParameterVote(scheme, networkID, publicKey, ledger.ParameterChange{NewParameters: parameters, PreviousParametersDigest: previousDigest, Sequence: 3, LastBlockID: testLastBlockID}, parameterVote) ||
 		!ledger.VerifyReassignmentVote(scheme, networkID, publicKey, messages.reassignment, reassignmentVote) {
 		t.Error("the admin's payment, account update, parameter vote or reassignment vote does not verify as the code checks it")
 	}

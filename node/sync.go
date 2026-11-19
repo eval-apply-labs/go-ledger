@@ -123,8 +123,9 @@ func (node *Node) publicAddressClient() *http.Client {
 // node's own machine as a destination. It uses no proxy, so the address it connects to is the
 // destination's. Every client shares it, so that the fetches reuse their connections.
 var publicAddressTransport = &http.Transport{
-	DialContext:     dialPublicAddress,
-	IdleConnTimeout: 90 * time.Second,
+	DialContext:        dialPublicAddress,
+	IdleConnTimeout:    90 * time.Second,
+	DisableCompression: true, // as NewHTTPClient's
 }
 
 // publicAddressDialer is dialPublicAddress's. A connection gives up after peerDialTimeout. Its Control
@@ -515,7 +516,7 @@ func fetchCheckpoint(client *http.Client, peer string, maxBytes int64) (Checkpoi
 		return Checkpoint{}, errors.New("checkpoint fetch: " + response.Status)
 	}
 	var checkpoint Checkpoint
-	if err := json.NewDecoder(io.LimitReader(response.Body, maxBytes)).Decode(&checkpoint); err != nil {
+	if err := json.NewDecoder(BoundedJSON(response.Body, maxBytes)).Decode(&checkpoint); err != nil {
 		return Checkpoint{}, err
 	}
 	return checkpoint, nil

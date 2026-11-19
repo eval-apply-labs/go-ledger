@@ -162,20 +162,20 @@ func checkAccountUpdate(domain signing.Domain, fields [][]byte, ownName string) 
 // LedgerParameters.fields writes them, then the digest of the parameters they replace and the
 // governance sequence. It names no voter: the client's domain list is its only gate.
 func checkParameterVote(domain signing.Domain, fields [][]byte, ownName string) (*slot, string, error) {
-	if !fits(fields, isAmount, isDecimal, isDecimal, isDecimal, isDecimal, isAmount, isDecimal, isDecimal, isAmount, isAmount, isHash, isDecimal) {
+	if !fits(fields, isAmount, isDecimal, isDecimal, isDecimal, isDecimal, isAmount, isDecimal, isDecimal, isAmount, isAmount, isHash, isDecimal, isDecimal) {
 		return nil, "", malformed(domain)
 	}
-	return nil, fmt.Sprintf("parameter vote at governance sequence %s", fields[11]), nil
+	return nil, fmt.Sprintf("parameter vote at governance sequence %s, up to block %s", fields[11], fields[12]), nil
 }
 
 // checkReassignmentVote is reassignment-vote's layout (Reassignment.voteFields): the name, the balance
 // it holds and the one to set ("" for none), the new key, the bank, freeze and unfreeze, and the
 // governance sequence. It names no voter: the client's domain list is its only gate.
 func checkReassignmentVote(domain signing.Domain, fields [][]byte, ownName string) (*slot, string, error) {
-	if !fits(fields, anyBytes, isOptionalAmount, isOptionalAmount, anyBytes, anyBytes, isFlag, isFlag, isDecimal) {
+	if !fits(fields, anyBytes, isOptionalAmount, isOptionalAmount, anyBytes, anyBytes, isFlag, isFlag, isDecimal, isDecimal) {
 		return nil, "", malformed(domain)
 	}
-	return nil, fmt.Sprintf("reassignment vote on %q at governance sequence %s", fields[0], fields[7]), nil
+	return nil, fmt.Sprintf("reassignment vote on %q at governance sequence %s, up to block %s", fields[0], fields[7], fields[8]), nil
 }
 
 // malformed refuses fields that do not fit domain's layout.

@@ -102,8 +102,9 @@ validator's gossip addresses), `TLSKeys` (at most 2: the hashes of its web serve
   key signs it. It applies only in the block whose height is its `BlockID`, which is the replay
   guard. The payer pays `Amount`; the payee gets `Amount` less the transaction cost, which is
   burned. `ledger.ProcessPayments` moves value only for a payment of at least the cost between two
-  existing names (audit B1, B2), applies identical content once, and bans a payer whose payments in
-  one block overdraw it: its pre-block balance is destroyed. Honest intake never lets that happen.
+  existing names (audit B1, B2), applies identical content once, and moves none of the payments of a payer
+  they together overdraw: the block freezes that name (`ledger.OverdrawingPayers`), and its balance
+  stays. Honest intake never lets that happen.
 - **Account updates** (`ledger.AccountUpdate`): set `Delegate`, `Description`, `PublicAddress`,
   `IPAddresses` and `TLSKeys`. `""` leaves a field, `-` clears it. For `IPAddresses` and `TLSKeys`,
   an empty list leaves them, `["-"]` clears them, and any other list replaces the whole list. An

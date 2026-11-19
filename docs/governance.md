@@ -30,6 +30,15 @@ sequence it amends; `ApplyBlock` applies a certificate only while that sequence 
 adds one. So a certificate applies once, even if the state later cycles back to what it was. Both
 kinds share the sequence, so a block carries at most one governance action.
 
+**Each certificate has a last block.** Every vote also signs `LastBlockID`, the height of the last
+block that may carry the certificate. A block past it that carries it is invalid, and the pools drop
+it. Votes are gathered by hand, and without it a set that was signed and then set aside would stay
+valid, in whoever's hands hold the text, until some other governance action moved the sequence on.
+The wallet's draft names the change delay past the height in progress, about a day at a block a
+second, unless its form gives another block. An idle chain commits a block about every five
+minutes, so the same number of blocks lasts far longer there: where that matters, type a nearer
+block. Every validator's vote must name the same block, as it must name the same values.
+
 ## The parameters
 
 `ledger.LedgerParameters` are part of the committed state and its digest. The genesis file sets
@@ -71,9 +80,10 @@ Keep `maxPaymentAmount` at or above `transactionCost`. Nothing refuses a lower v
 ## Parameter change
 
 `ledger.ParameterChange` holds `NewParameters`, `PreviousParametersDigest` (the parameters it
-amends), `Sequence` and `Votes`. Each vote (`ParameterVote`: a validator's name and a signature in
-the `parameter-vote` domain) signs the ten new parameters, the previous digest and the sequence.
-`ParameterChange.Valid` accepts it only if the sequence and the previous digest match the state,
+amends), `Sequence`, `LastBlockID` and `Votes`. Each vote (`ParameterVote`: a validator's name and a
+signature in the `parameter-vote` domain) signs the ten new parameters, the previous digest, the
+sequence and the last block. `ParameterChange.Valid` accepts it only if the sequence and the previous
+digest match the state, the block is not past the last block,
 the new parameters are acceptable for the current validator count, and the votes come from distinct
 names of the set, each verifying under the set's key for that name, with power reaching the quorum.
 
@@ -81,13 +91,15 @@ names of the set, each verifying under the set's key for that name, with power r
 
 `ledger.Reassignment` acts on one name: `Name`, `PreviousAmount` and `NewAmount`, `NewKey` with its
 `NewKeySignature` (the new key's proof that its holder has it), `Bank`, `Freeze`, `Unfreeze`,
-`Sequence` and `Votes`. Each vote, in the `reassignment-vote` domain, signs every field but the votes
-and the proof. It binds the name and the sequence, never the name's current key, so a key change
+`Sequence`, `LastBlockID` and `Votes`. Each vote, in the `reassignment-vote` domain, signs every field
+but the votes and the proof. It binds the name, the sequence and the last block, never the name's
+current key, so a key change
 that lands first does not make it stale.
 
 It is valid (`Reassignment.FitsState`, `Reassignment.Valid`) only if:
 
-- the sequence is current, and the votes reach the quorum as above;
+- the sequence is current, the block is not past the last block, and the votes reach the quorum as
+  above;
 - the name is canonical, and `Freeze` is not set with `Unfreeze` or `NewKey`;
 - the two amounts are both null or both set; if set, `PreviousAmount` is the name's balance (0 for
   a new name), `NewAmount` is not negative, and it raises no balance above `maxAccountBalance`;
@@ -115,7 +127,7 @@ a balance back. It is the only way to create money (see
 ## Collecting the votes
 
 Votes are collected off the network. Each validator drafts the action in its own wallet's admin
-page, checks what it binds, signs it, and hands the signed vote, as text, to whoever collects them.
+page, with the last block the first drafter's page showed, checks what it binds, signs it, and hands the signed vote, as text, to whoever collects them.
 An action with a new key goes to the new key's wallet first, which signs the proof; the validators
 then sign the text it hands back. Once votes holding more than ⅔ of the power are in hand, the
 collector submits the certificate once, to `POST /hdls/parameter-vote` or

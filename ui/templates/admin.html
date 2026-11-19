@@ -108,6 +108,8 @@
      <input type="text" id="maxPaymentAmount" name="maxPaymentAmount" placeholder="current: {{.Parameters.MaxPaymentAmount}}">
      <label for="maxAccountBalance">largest balance (a payment or a vote may raise an account to)</label>
      <input type="text" id="maxAccountBalance" name="maxAccountBalance" placeholder="current: {{.Parameters.MaxAccountBalance}}">
+     <label for="parameterLastBlock">last block (the votes are void after it; every bank signs the same one)</label>
+     <input type="text" id="parameterLastBlock" name="lastBlock" placeholder="blank: the change delay from now; then type the block the first draft shows">
      <button type="submit">Review vote</button>
    </form>
    <form method="post" action="/admin/parameter">
@@ -122,7 +124,7 @@
      <tbody>
      {{range .ParameterProposals}}
        <tr>
-         <td>{{with .NewParameters}}cost {{.TransactionCost}} · {{.BlockIntervalMs}}/{{.StepTimeoutMs}} ms · peers {{.MaxPeers}} · msg {{.MaxMessageBytes}} B · key fee {{.NewKeyFee}} · delay {{.ChangeDelayBlocks}} · kept {{.RetainBlocks}} · payment ≤ {{.MaxPaymentAmount}} · balance ≤ {{.MaxAccountBalance}}{{end}}</td>
+         <td>{{with .NewParameters}}cost {{.TransactionCost}} · {{.BlockIntervalMs}}/{{.StepTimeoutMs}} ms · peers {{.MaxPeers}} · msg {{.MaxMessageBytes}} B · key fee {{.NewKeyFee}} · delay {{.ChangeDelayBlocks}} · kept {{.RetainBlocks}} · payment ≤ {{.MaxPaymentAmount}} · balance ≤ {{.MaxAccountBalance}}{{end}} · up to block {{.LastBlockID}}</td>
          <td class="amt">{{.VotedPower}} / {{$.Quorum}}</td>
          <td>{{if .Reached}}<span class="ready">ready ✓</span>{{else}}pending{{end}}{{if not .AmendsCurrent}} <span class="muted">(stale)</span>{{end}}</td>
        </tr>
@@ -155,6 +157,8 @@
        <option value="freeze">freeze</option>
        <option value="unfreeze">unfreeze (needs a new key)</option>
      </select>
+     <label for="actionLastBlock">last block (the votes are void after it; every bank signs the same one)</label>
+     <input type="text" id="actionLastBlock" name="lastBlock" placeholder="blank: the change delay from now; then type the block the first draft shows">
      <button type="submit">Review vote</button>
    </form>
    <form method="post" action="/admin/reassignment">
@@ -176,7 +180,7 @@
      {{range .Reassignments}}
        <tr>
          <td><strong>{{.Name}}</strong></td>
-         <td>{{if .NewAmount}}balance {{.PreviousAmount}} → {{.NewAmount}} {{end}}{{if .NewKey}}new key {{fingerprint .NewKey}} {{end}}{{if .Bank}}bank {{.Bank}} {{end}}{{if .Freeze}}freeze {{end}}{{if .Unfreeze}}unfreeze{{end}}</td>
+         <td>{{if .NewAmount}}balance {{.PreviousAmount}} → {{.NewAmount}} {{end}}{{if .NewKey}}new key {{fingerprint .NewKey}} {{end}}{{if .Bank}}bank {{.Bank}} {{end}}{{if .Freeze}}freeze {{end}}{{if .Unfreeze}}unfreeze {{end}}· up to block {{.LastBlockID}}</td>
          <td class="amt">{{.VotedPower}} / {{$.Quorum}}</td>
          <td>{{if .Reached}}<span class="ready">ready ✓</span>{{else}}pending{{end}}{{if not .AmendsCurrent}} <span class="muted">(stale)</span>{{end}}</td>
        </tr>

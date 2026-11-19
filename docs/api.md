@@ -24,6 +24,8 @@ A bank's engine (`cmd/server`) serves two ports:
 - **The operator port**, `listen` in its config. It serves every route. Only the bank's own
   machines reach it: its fetcher, its operator's wallet and its operator's commands. It is never
   published. Beside a gossip port, `listen` is `127.0.0.1:8080` unless the config says otherwise.
+  It answers programs, not web pages: a request with a browser's `Origin`, or a `Sec-Fetch-Site`
+  other than `none`, gets `403`, and the fetcher drops both from what it passes on.
 
 In front of them is the **public face**: the fetcher (`cmd/fetcher`), behind a CDN whose name is
 the bank's public address. It serves the files the engine writes for the public, and passes three
@@ -154,7 +156,7 @@ name and block. The intake rules are in [architecture.md](architecture.md#intake
 | `/hdls/status` | `heightInProgress` (one above the committed height); `accounts`; `networkId`, the effective network id a wallet pins; `lastBlockHash`, the hash of the last committed block in hex, by which catch-up tells a peer on its own block from one on another; `confirmed`, the height of the first commit that held the node's own precommit, or `null` before; and `halted`, the alarm that halted the node, or `null` while it runs (see [consensus.md](consensus.md#the-alarms-and-the-confirmation)). Wallets ask every bank's public address for it, to check their own bank's height | off the loop, from the committed view and two flags the loop sets |
 | `/hdls/accounts` | every account (`Name`, `PublicKey`, `Amount`, `Bank`, `Delegate`, `Description`, `PublicAddress`, `IPAddresses`, `TLSKeys`, `Frozen`, `PendingKey`, `PendingBank`, `PendingHeight`) | an event on the loop; the answer is about 2.9 KB per account |
 | `/hdls/checkpoint` | the committed state, the last block's header, its commit and the set that signed it (see [consensus.md](consensus.md#onboarding-and-the-checkpoint)) | as `/hdls/accounts`, plus the commit and the set |
-| `/hdls/governance` | the ten parameters, the governance sequence, the validators by name, total power, quorum, and the pooled certificates with their voters' power | an event on the loop |
+| `/hdls/governance` | the ten parameters, the governance sequence, the validators by name, total power, quorum, and the pooled certificates with their voters' power and their last block (`lastBlockId`) | an event on the loop |
 | `/hdls/resolve?name=N` or `?key=K` | always the account's `name` (the answer to `?key=`), `publicKey`, `bank`, `frozen`, `pendingKey`, `pendingBank`, `pendingHeight`, the committed `height` and `stateDigest`, and, only when set, `publicAddress`, `ipAddresses`, `tlsKeys` and `description`; `400` unless exactly one of `name` and `key` is given; `404` if no account matches | off the loop, from the committed view |
 | `/hdls/record` | rolling record entries (below) | off the loop: at most two unit files |
 | `/hdls/lifelong-record` | lifelong record entries (below) | off the loop: a scan of the lifelong file |
@@ -197,7 +199,8 @@ relays gossip.
 
 The fetcher serves a fixed list of paths, never a directory. It holds no key and keeps no state.
 Each file is the engine's, read-only, and the fetcher adds only a `Cache-Control` header, which says
-how long a CDN may keep it.
+how long a CDN may keep it. A request with a query string gets `404`: no path takes one, and a CDN
+keys its cache on it, so each new query would otherwise fetch the file from the origin again.
 
 | Path | From | Methods | `Cache-Control` |
 |---|---|---|---|
@@ -361,8 +364,10 @@ fetcher serves it as a static file that a CDN may keep for good.
   validators' names (`node.Neighbors`). Each peer's URLs are `http://<address>:<gossipPort>`, one
   for each of its addresses, in the order it lists them, with an IPv6 address in brackets. So when
   the genesis gives every validator an IP address, a validator gossips to them from the start.
-  Relaying carries a message on to every validator. A validator goes back to its configured peers
-  whenever an address is missing.
+  Relaying carries a message on to every validator. Whenever a validator's address is missing, a
+  validator gossips to its configured peers and to every other validator that has published, with
+  no topology: a validator that clears its own addresses takes itself off the others' lists, and
+  off their allow lists, and no one else.
 - **Nodes that are not validators.** A node whose name is not a validator, and the only validator
   of a network, keep their configured `peers`. Once validators take their peers from the chain,
   they push nothing to a node that is not a validator, and such a node is not on their allow lists

@@ -218,6 +218,10 @@ func TestFetcherRefusesEverythingElse(t *testing.T) {
 		{"GET", "/hdls/nothing", 404, ""},
 		{"GET", "/hdls/resolve?name=alice", 404, ""},
 		{"GET", "/hdls/record?from=0", 404, ""},
+		// A listed file with a query, which a cache in front would take for another file.
+		{"GET", "/hdls/status?x=1", 404, ""},
+		{"GET", "/hdls/checkpoint?", 404, ""},
+		{"POST", "/hdls/pay?x=1", 404, ""},
 		{"GET", "/hdls/lifelong-record", 404, ""},
 		{"POST", "/hdls/vote", 404, ""},
 		{"POST", "/hdls/proposal", 404, ""},
@@ -652,5 +656,23 @@ func TestAddressPrefixes(t *testing.T) {
 		if _, err := addressPrefixes(list); err == nil {
 			t.Errorf("addressPrefixes took %q", list)
 		}
+	}
+}
+
+// A submission from a page in a browser reaches the engine without the browser's marks of a page, which
+// the engine's operator port refuses (node.Server.Handler): the request there is the fetcher's own.
+func TestFetcherSendsTheEngineNoMarkOfAWebPage(t *testing.T) {
+	var marks []string
+	engine := httptest.NewServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		marks = append(marks, request.Header.Get("Origin")+request.Header.Get("Sec-Fetch-Site"))
+	}))
+	defer engine.Close()
+	fetcher := newTestFetcher(t, writeTestFolders(t), engine.URL, 100)
+	request := httptest.NewRequest(http.MethodPost, "/hdls/pay", strings.NewReader(`{"from":"alice"}`))
+	request.Header.Set("Origin", "https://wallet.example")
+	request.Header.Set("Sec-Fetch-Site", "cross-site")
+	fetcher.ServeHTTP(httptest.NewRecorder(), request)
+	if len(marks) != 1 || marks[0] != "" {
+		t.Errorf("the engine received %q, want one request with no Origin and no Sec-Fetch-Site", marks)
 	}
 }

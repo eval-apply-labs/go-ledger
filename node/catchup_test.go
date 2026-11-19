@@ -237,8 +237,7 @@ func TestCatchUpDropsTheBlocksOfTheHeightItLeaves(t *testing.T) {
 
 // A catch-up can lower a payer's balance under its pending payments (here, the payer's other payment
 // committed while this node was away). The pool must then be reconciled exactly as after a commit,
-// or the node proposes the now-overdrawing payments and the overdraw ban destroys the payer's
-// balance. Each pending payment fits the new balance on its own, so the ledger's lone over-balance
+// or the node proposes the now-overdrawing payments and the block freezes the payer. Each pending payment fits the new balance on its own, so the ledger's lone over-balance
 // rule (E24) does not drop either: only the pool reconciliation keeps the pair out of one block.
 func TestCatchUpDropsPendingOverdraw(t *testing.T) {
 	names := []string{"first", "second"} // quorum 2
@@ -264,7 +263,7 @@ func TestCatchUpDropsPendingOverdraw(t *testing.T) {
 
 	waitFor(t, 3*time.Second, func() bool { return recorder.proposalAt(2) != nil }, "the node did not propose at the caught-up height")
 	if proposal := recorder.proposalAt(2); len(proposal.Block.Content.Payments) != 1 {
-		t.Fatalf("after catch-up the node proposed %d of the payer's payments, want 1: together they overdraw its 40, and the ban would destroy its balance", len(proposal.Block.Content.Payments))
+		t.Fatalf("after catch-up the node proposed %d of the payer's payments, want 1: together they overdraw its 40, and the block would freeze it", len(proposal.Block.Content.Payments))
 	}
 }
 

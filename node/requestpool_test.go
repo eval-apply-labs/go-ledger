@@ -316,7 +316,7 @@ func TestNoBlockLeavesTheSetEmpty(t *testing.T) {
 		t.Errorf("alice's freeze was refused: %v", err)
 	}
 	freezeBy := func(name string) ledger.Reassignment {
-		action := ledger.Reassignment{Name: name, Freeze: true}
+		action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: name, Freeze: true}
 		vote, _ := ledger.SignReassignmentVote(testSigner("bank-a"), "bank-a", action)
 		action.Votes = []ledger.ReassignmentVote{vote}
 		return action
@@ -352,7 +352,7 @@ func TestLoopRefusesWhatWasCheckedUnderAReplacedKey(t *testing.T) {
 	if err := admitRequest(node, nameRequestOf(ledger.KeyChangeKind, "alice", "alice", "bank-a", "alice-new", 1)); err != nil {
 		t.Fatalf("premise: alice's key change is pooled: %v", err)
 	}
-	alicesBankForBob := ledger.Reassignment{Name: "bob", Bank: "alice"} // so alice co-signs bob's key change below
+	alicesBankForBob := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "bob", Bank: "alice"} // so alice co-signs bob's key change below
 	vote, _ := ledger.SignReassignmentVote(testSigner("bank-a"), "bank-a", alicesBankForBob)
 	alicesBankForBob.Votes = []ledger.ReassignmentVote{vote}
 	if !newlyPooled(node.addReassignmentVotes(alicesBankForBob)) {
@@ -412,9 +412,9 @@ func TestNameActionPoolKeysEveryField(t *testing.T) {
 		action.Votes = []ledger.ReassignmentVote{vote}
 		return action
 	}
-	rekey := ledger.Reassignment{Name: "alice", NewKey: testSigner("alice-new").PublicKeyBase64()}
+	rekey := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "alice", NewKey: testSigner("alice-new").PublicKeyBase64()}
 	rekey, _ = ledger.SignReassignmentNewKey(testSigner("alice-new"), rekey)
-	for _, action := range []ledger.Reassignment{{Name: "alice"}, {Name: "alice", Bank: "-"}, {Name: "alice", Freeze: true}, rekey} {
+	for _, action := range []ledger.Reassignment{{LastBlockID: testLastBlockID, Name: "alice"}, {LastBlockID: testLastBlockID, Name: "alice", Bank: "-"}, {LastBlockID: testLastBlockID, Name: "alice", Freeze: true}, rekey} {
 		if !newlyPooled(node.addReassignmentVotes(voted(action))) {
 			t.Errorf("an action on alice with bank %q, freeze %v and a new key %v did not take a slot of its own", action.Bank, action.Freeze, action.NewKey != "")
 		}
@@ -435,7 +435,7 @@ func TestNameActionPoolKeysEveryField(t *testing.T) {
 func TestRelayedCertificateCopyCostsNoSignatureCheck(t *testing.T) {
 	checks := &atomic.Int64{}
 	node := requestNode(countingScheme{Scheme: signing.NetworkScheme(), checks: checks})
-	action := ledger.Reassignment{Name: "alice", NewKey: testSigner("alice-new").PublicKeyBase64()}
+	action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "alice", NewKey: testSigner("alice-new").PublicKeyBase64()}
 	action, _ = ledger.SignReassignmentNewKey(testSigner("alice-new"), action)
 	vote, _ := ledger.SignReassignmentVote(testSigner("bank-a"), "bank-a", action)
 	action.Votes = []ledger.ReassignmentVote{vote}
@@ -447,8 +447,8 @@ func TestRelayedCertificateCopyCostsNoSignatureCheck(t *testing.T) {
 	parameters := node.state.Parameters
 	parameters.TransactionCost = rational("0.2")
 	parameters.MaxMessageBytes = max(parameters.MaxMessageBytes, ledger.MinMessageBytes()) // one a vote may set
-	change := ledger.ParameterChange{NewParameters: parameters, PreviousParametersDigest: node.state.Parameters.Digest()}
-	parameterVote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", parameters, change.PreviousParametersDigest, 0)
+	change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: parameters, PreviousParametersDigest: node.state.Parameters.Digest()}
+	parameterVote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", ledger.ParameterChange{NewParameters: parameters, PreviousParametersDigest: change.PreviousParametersDigest, Sequence: 0, LastBlockID: testLastBlockID})
 	change.Votes = []ledger.ParameterVote{parameterVote}
 
 	if !newlyPooled(node.addReassignmentVotes(action)) || !newlyPooled(node.addParameterVotes(change)) {

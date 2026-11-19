@@ -73,6 +73,7 @@ func NewHTTPTransport(peerURLs []string) *HTTPTransport {
 func peerRoundTripper() *http.Transport {
 	roundTripper := http.DefaultTransport.(*http.Transport).Clone()
 	roundTripper.DialContext = (&net.Dialer{Timeout: peerDialTimeout}).DialContext
+	roundTripper.DisableCompression = true // as NewHTTPClient's
 	return roundTripper
 }
 
@@ -82,12 +83,26 @@ func peerRoundTripper() *http.Transport {
 // a peer, or anyone on the plain-HTTP path, could send the request on to any URL the node or the
 // wallet can reach: the wallet's own pages, or a router's on the user's network. Nothing relies on a
 // redirect: a node never answers with one.
+//
+// It asks for no compression, and neither does any transport a caller gives it in place of its own
+// (peerRoundTripper, publicAddressTransport): a compressed answer is a few kilobytes on the wire for
+// megabytes read, so the bytes a peer must send would no longer bound what the reader pays (BoundedJSON).
 func NewHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
+		Transport:     UncompressedTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
+
+// UncompressedTransport is NewHTTPClient's transport: http.DefaultTransport's settings, with no
+// compression asked for. The wallet, whose clients have a transport of their own, sends through it and
+// through clones of it (ui/tlspin.go).
+var UncompressedTransport = func() *http.Transport {
+	roundTripper := http.DefaultTransport.(*http.Transport).Clone()
+	roundTripper.DisableCompression = true
+	return roundTripper
+}()
 
 // SetPeers replaces the peer list: each peer's base URLs, in the order post tries them.
 func (httpTransport *HTTPTransport) SetPeers(peers [][]string) {
@@ -179,7 +194,7 @@ func NewServer(node *Node) *Server { return &Server{node: node} }
 
 // Handler returns every route of the node, each with its method: the router answers 405 to another
 // method before any handler runs. It is the operator port's, or the one port's when a node has no
-// gossip port.
+// gossip port. It answers programs only (programsOnly).
 func (server *Server) Handler() http.Handler {
 	router := http.NewServeMux()
 	server.addGossipRoutes(router)
@@ -192,7 +207,22 @@ func (server *Server) Handler() http.Handler {
 	router.HandleFunc("GET /hdls/bundle", server.handleExportBundle)
 	router.HandleFunc("POST /hdls/bundle", server.handleImportBundle)
 	router.HandleFunc("POST /hdls/checkpoint", server.handleImportCheckpoint)
-	return router
+	return programsOnly(router)
+}
+
+// programsOnly answers 403 to a request a web page made. The operator port has no allow list and no
+// limit, because only the bank's own machines reach it; but a page open in a browser on one of them
+// reaches it too, at 127.0.0.1, and could post to every route from there. A browser marks what a page
+// sends: Sec-Fetch-Site on every request, "none" only for an address someone typed, and Origin on every
+// POST. The wallet, the fetcher, a validator and curl send neither.
+func programsOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(responseWriter http.ResponseWriter, request *http.Request) {
+		if site := request.Header.Get("Sec-Fetch-Site"); (site != "" && site != "none") || request.Header.Get("Origin") != "" {
+			http.Error(responseWriter, "this port answers programs, not web pages", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(responseWriter, request)
+	})
 }
 
 // GossipHandler returns only the routes other validators use, the gossip port's (spec §3): it answers
@@ -576,9 +606,10 @@ const (
 	maxProposalBytes = 2 << 20
 )
 
-// decode reads a POST body of at most maxBytes into destination, or answers the request with an error.
+// decode reads a POST body of at most maxBytes, and of no more values than its bytes allow (BoundedJSON),
+// into destination, or answers the request with an error.
 func decode(responseWriter http.ResponseWriter, request *http.Request, destination any, maxBytes int64) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(responseWriter, request.Body, maxBytes))
+	decoder := json.NewDecoder(BoundedJSON(http.MaxBytesReader(responseWriter, request.Body, maxBytes), maxBytes))
 	if err := decoder.Decode(destination); err != nil {
 		http.Error(responseWriter, "bad json", http.StatusBadRequest)
 		return false

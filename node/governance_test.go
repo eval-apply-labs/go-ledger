@@ -30,8 +30,8 @@ func TestNodeEnactsParameterChangeByVote(t *testing.T) {
 	sequence := snapshot.GovernanceSequence
 	newParameters := currentParameters
 	newParameters.TransactionCost = rational("0.5")
-	vote, _ := ledger.SignParameterVote(testSigner("founder"), "founder", newParameters, currentParameters.Digest(), sequence)
-	validatorNode.AdmitParameterCertificate(ledger.ParameterChange{
+	vote, _ := ledger.SignParameterVote(testSigner("founder"), "founder", ledger.ParameterChange{NewParameters: newParameters, PreviousParametersDigest: currentParameters.Digest(), Sequence: sequence, LastBlockID: testLastBlockID})
+	validatorNode.AdmitParameterCertificate(ledger.ParameterChange{LastBlockID: testLastBlockID,
 		NewParameters:            newParameters,
 		PreviousParametersDigest: currentParameters.Digest(),
 		Sequence:                 sequence,
@@ -67,16 +67,16 @@ func TestGovernancePoolsTakeOnlyCompleteCertificates(t *testing.T) {
 	parameterChange := func(cost string, voters ...string) ledger.ParameterChange {
 		proposed := current
 		proposed.TransactionCost = rational(cost)
-		change := ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
+		change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
 		for _, voter := range voters {
-			vote, _ := ledger.SignParameterVote(testSigner(voter), voter, proposed, current.Digest(), sequence)
+			vote, _ := ledger.SignParameterVote(testSigner(voter), voter, ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence, LastBlockID: testLastBlockID})
 			change.Votes = append(change.Votes, vote)
 		}
 		return change
 	}
 	reassignment := func(name, newAmount string, voters ...string) ledger.Reassignment {
 		previous := ledger.AccountAmount(validatorNode.state.Accounts, name)
-		certificate := ledger.Reassignment{Name: name, PreviousAmount: previous, NewAmount: rational(newAmount), Sequence: sequence}
+		certificate := ledger.Reassignment{LastBlockID: testLastBlockID, Name: name, PreviousAmount: previous, NewAmount: rational(newAmount), Sequence: sequence}
 		for _, voter := range voters {
 			vote, _ := ledger.SignReassignmentVote(testSigner(voter), voter, certificate)
 			certificate.Votes = append(certificate.Votes, vote)
@@ -125,10 +125,10 @@ func TestDepartedVoterDoesNotBlockCertificate(t *testing.T) {
 	current, sequence := validatorNode.state.Parameters, validatorNode.state.GovernanceSequence
 	proposed := current
 	proposed.TransactionCost = rational("0.5")
-	change := ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
-	grant := ledger.Reassignment{Name: "grantee", PreviousAmount: rational("30"), NewAmount: rational("40"), Sequence: sequence}
+	change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
+	grant := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "grantee", PreviousAmount: rational("30"), NewAmount: rational("40"), Sequence: sequence}
 	for _, voter := range []string{"remaining", "departing"} { // 75 of 105
-		parameterVote, _ := ledger.SignParameterVote(testSigner(voter), voter, proposed, current.Digest(), sequence)
+		parameterVote, _ := ledger.SignParameterVote(testSigner(voter), voter, ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence, LastBlockID: testLastBlockID})
 		change.Votes = append(change.Votes, parameterVote)
 		reassignmentVote, _ := ledger.SignReassignmentVote(testSigner(voter), voter, grant)
 		grant.Votes = append(grant.Votes, reassignmentVote)
@@ -153,10 +153,10 @@ func TestDepartedVoterDoesNotBlockCertificate(t *testing.T) {
 	}
 
 	proposed.TransactionCost = rational("0.4")
-	lateChange := ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
-	lateGrant := ledger.Reassignment{Name: "grantee", PreviousAmount: rational("30"), NewAmount: rational("50"), Sequence: sequence}
+	lateChange := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence}
+	lateGrant := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "grantee", PreviousAmount: rational("30"), NewAmount: rational("50"), Sequence: sequence}
 	for _, voter := range []string{"departing", "remaining"} { // the departing validator signed before it left, the remaining one after
-		parameterVote, _ := ledger.SignParameterVote(testSigner(voter), voter, proposed, current.Digest(), sequence)
+		parameterVote, _ := ledger.SignParameterVote(testSigner(voter), voter, ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: current.Digest(), Sequence: sequence, LastBlockID: testLastBlockID})
 		lateChange.Votes = append(lateChange.Votes, parameterVote)
 		reassignmentVote, _ := ledger.SignReassignmentVote(testSigner(voter), voter, lateGrant)
 		lateGrant.Votes = append(lateGrant.Votes, reassignmentVote)
@@ -178,8 +178,8 @@ func TestGovernanceViewShowsTheTenParameters(t *testing.T) {
 	proposed := ledger.LedgerParameters{TransactionCost: rational("0.2"), BlockIntervalMs: 600, StepTimeoutMs: 2500, MaxPeers: 7,
 		MaxMessageBytes: 0, NewKeyFee: rational("3"), ChangeDelayBlocks: 21, RetainBlocks: 1001,
 		MaxPaymentAmount: rational("600"), MaxAccountBalance: rational("9001")}
-	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", proposed, genesis.Parameters.Digest(), 0)
-	if !newlyPooled(validatorNode.addParameterVotes(ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest(), Votes: []ledger.ParameterVote{vote}})) {
+	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
+	if !newlyPooled(validatorNode.addParameterVotes(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest(), Votes: []ledger.ParameterVote{vote}})) {
 		t.Fatal("premise: the sole validator's change is pooled")
 	}
 
@@ -201,7 +201,7 @@ func TestGovernanceViewShowsTheTenParameters(t *testing.T) {
 func TestGovernanceViewNamesValidatorsAndAccounts(t *testing.T) {
 	genesis := testGenesis([]ledger.Account{testAccount("validator", "100"), testAccount("coop", "10")}, time.Second, 0)
 	validatorNode := New(testConfig(staticChain("validator"), "validator", genesis), NewHTTPTransport(nil))
-	action := ledger.Reassignment{Name: "coop", PreviousAmount: rational("10"), NewAmount: rational("20")}
+	action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "coop", PreviousAmount: rational("10"), NewAmount: rational("20")}
 	vote, _ := ledger.SignReassignmentVote(testSigner("validator"), "validator", action)
 	action.Votes = []ledger.ReassignmentVote{vote}
 	if !newlyPooled(validatorNode.addReassignmentVotes(action)) {
@@ -227,10 +227,10 @@ func TestGovernanceViewListsCertificatesInKeyOrder(t *testing.T) {
 	for i := 1; i <= 8; i++ {
 		proposed := genesis.Parameters
 		proposed.TransactionCost = rational(strconv.Itoa(i))
-		change := ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest()}
-		parameterVote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", proposed, genesis.Parameters.Digest(), 0)
+		change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest()}
+		parameterVote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: genesis.Parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
 		change.Votes = []ledger.ParameterVote{parameterVote}
-		action := ledger.Reassignment{Name: "coop", PreviousAmount: rational("10"), NewAmount: rational(strconv.Itoa(10 + i))}
+		action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "coop", PreviousAmount: rational("10"), NewAmount: rational(strconv.Itoa(10 + i))}
 		reassignmentVote, _ := ledger.SignReassignmentVote(testSigner("validator"), "validator", action)
 		action.Votes = []ledger.ReassignmentVote{reassignmentVote}
 		if !newlyPooled(validatorNode.addParameterVotes(change)) || !newlyPooled(validatorNode.addReassignmentVotes(action)) {

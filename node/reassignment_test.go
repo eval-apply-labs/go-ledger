@@ -21,7 +21,7 @@ func TestNodeEnactsReassignmentByVote(t *testing.T) {
 	previousAmount := rational("10")
 	newAmount := rational("500")
 	sequence := validatorNode.Snapshot().GovernanceSequence
-	action := ledger.Reassignment{Name: "coop", PreviousAmount: previousAmount, NewAmount: newAmount, Sequence: sequence}
+	action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "coop", PreviousAmount: previousAmount, NewAmount: newAmount, Sequence: sequence}
 	vote, _ := ledger.SignReassignmentVote(testSigner("founder"), "founder", action)
 	action.Votes = []ledger.ReassignmentVote{vote}
 	validatorNode.AdmitReassignmentCertificate(action)

@@ -203,7 +203,7 @@ func TestAdminPageAgainstAPublicFaceSaysWhereVotesGo(t *testing.T) {
 	if err := json.Unmarshal([]byte(draft.Certificate), &change); err != nil {
 		t.Fatal(err)
 	}
-	vote, err := ledger.SignParameterVote(bankEngine.bank, "bank-a", change.NewParameters, change.PreviousParametersDigest, change.Sequence)
+	vote, err := ledger.SignParameterVote(bankEngine.bank, "bank-a", change)
 	if err != nil {
 		t.Fatal(err)
 	}

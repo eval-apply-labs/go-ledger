@@ -183,7 +183,7 @@ tests):
 | The committed state, its accounts in strictly ascending name order | `LedgerState` (`Accounts`, `Parameters`, `GovernanceSequence`, `Height`), `LedgerState.NamesAscending` |
 | The state digest | `LedgerState.Digest`, `AccountsDigest`, `LedgerParameters.Digest`, `lengthPrefixedDigest`; `listFields`, a list as its count and then its items (the IP addresses and the TLS keys, the last of an account's fields) |
 | The ten parameters, their defaults and bounds | `LedgerParameters`, `DefaultParameters`, `Acceptable`, `TimingConsistent`, and the `Min…`/`Max…` constants of parameters.go |
-| The gossip dimension a step timeout must cover | `GroupParameters` (topology.go), `AssumedGossipHopMs` |
+| The gossip dimension a step timeout must cover | `GroupParameters` (topology.go), over `ceilingRoot`, a whole-number root; `AssumedGossipHopMs` |
 
 **Go:** `type plain Account` has `Account`'s fields and none of its methods. encoding/json calls a
 type's own `MarshalJSON`, so amount.go encodes through `plain` to avoid calling itself forever. A
@@ -223,7 +223,8 @@ the command names in `governance_test.go` and `messagesize_test.go`. Four amount
 | A payment | `Payment`: `From`, `To`, `Amount`, `Comment`, `BlockID`, `PreviousStateDigest`, `Signature` |
 | Signing and checking it | `Payment.signFields` (domain `payment`), `SignPayment`; `VerifyPayment`, under the key the caller takes from the state for `From` |
 | Its identity: its content, not its signature | `PaymentID`, `hashFields` |
-| Moving the money of a batch | `ProcessPayments`, `addToTotal` |
+| Moving the money of a batch | `ProcessPayments`, over `paymentsThatMove` and `costOrZero`; `addToTotal` |
+| The payers a batch overdraws, which the block freezes (step 8) | `OverdrawingPayers`, `overdrawingPayers` |
 | An account update | `AccountUpdate` (`Name`, `Delegate`, `Description`, `PublicAddress`, `IPAddresses`, `TLSKeys`, `BlockID`, `Signature`), `SignAccountUpdate`, `VerifyAccountUpdate`, `UpdateID`, `ClearField` (`-`); `applyAccountUpdates`, `applyField`, `applyListField`, `clearsList` |
 | A node's receipt | `Receipt`, `SignReceipt`, `Receipt.Verify`; domain `receipt` |
 
@@ -233,14 +234,14 @@ the command names in `governance_test.go` and `messagesize_test.go`. Four amount
   applies only in the block its `BlockID` names (step 8), the replay guard.
 - One signed content is one payment (`PaymentID`): nodes dedup, relay and acknowledge by it.
 - `ProcessPayments` moves value only for an amount of at least the cost between two existing names
-  (audit B1, B2). A payer whose payments in one block exceed its balance loses that balance and
-  those payments; honest intake (step 11) never lets that happen.
+  (audit B1, B2). None of the payments of a payer whose payments in one block exceed its balance
+  move, and the block freezes that name (step 8); honest intake (step 11) never lets that happen.
 - In an update, `""` leaves a field and `-` clears it. An empty list of IP addresses, or of TLS
   keys, leaves the list, `["-"]` clears it, and any other list replaces it whole.
 
 **Check.** Read `ledger/ledger_test.go`, `malleability_test.go`, `conservation_test.go`, and the
-tests the command names in `payment_test.go` and `account_update_test.go`. Run (16 tests):
-`go test ./ledger -run '^Test(VerifyPayment|PaymentSignatureCoversBothNames|PaymentIDIgnoresSignature|MalleatedDuplicateDebitsOnce|.*DoesNotMint|PaymentToANameWithNoAccount|OverdrawBan|NilTransactionCost|NormalPaymentStillWorks|SupplyIsNeverMinted|UpdateAndReceiptSignatures)'`
+tests the command names in `payment_test.go` and `account_update_test.go`. Run (17 tests):
+`go test ./ledger -run '^Test(VerifyPayment|PaymentSignatureCoversBothNames|PaymentIDIgnoresSignature|MalleatedDuplicateDebitsOnce|.*DoesNotMint|PaymentToANameWithNoAccount|Overdraw|NilTransactionCost|NormalPaymentStillWorks|SupplyIsNeverMinted|UpdateAndReceiptSignatures)'`
 
 ### Step 5. Name requests
 
@@ -282,10 +283,10 @@ other tests build blocks, so read them after step 8. Run:
 
 | Concept | Where |
 |---|---|
-| A parameter change and its votes | `ParameterChange` (`NewParameters`, `PreviousParametersDigest`, `Sequence`, `Votes`), `ParameterVote` |
+| A parameter change and its votes | `ParameterChange` (`NewParameters`, `PreviousParametersDigest`, `Sequence`, `LastBlockID`, `Votes`), `ParameterVote` |
 | One vote | `SignParameterVote`, `VerifyParameterVote`, `parameterVoteFields`; domain `parameter-vote` |
 | A ratified change | `ParameterChange.Valid` |
-| The ⅔ name action | `Reassignment` (`Name`, `PreviousAmount`, `NewAmount`, `NewKey`, `NewKeySignature`, `Bank`, `Freeze`, `Unfreeze`, `Sequence`, `Votes`), `ReassignmentVote` |
+| The ⅔ name action | `Reassignment` (`Name`, `PreviousAmount`, `NewAmount`, `NewKey`, `NewKeySignature`, `Bank`, `Freeze`, `Unfreeze`, `Sequence`, `LastBlockID`, `Votes`), `ReassignmentVote` |
 | What its votes and the new key sign | `Reassignment.voteFields`, `flag`; `SignReassignmentVote`, `VerifyReassignmentVote`, `SignReassignmentNewKey`, `VerifyReassignmentNewKey` |
 | Its identity | `ReassignmentID` |
 | Its rules, all but signatures; a ratified action | `Reassignment.FitsState`; `Reassignment.Valid` |
@@ -296,7 +297,8 @@ other tests build blocks, so read them after step 8. Run:
   under the set's key, and their power reaches the quorum. One bad vote makes the whole certificate
   invalid, so the node drops the votes of names that left the set first (step 13).
 - Both kinds bind the governance sequence, and applying one moves it on: each certificate applies
-  once. A parameter change also binds the parameters in force, and its new ones pass `Acceptable`.
+  once. Both bind a last block too (`LastBlockID`): a block past it that carries the certificate is
+  invalid, so votes set aside lapse. A parameter change also binds the parameters in force, and its new ones pass `Acceptable`.
 - The name action binds the name, not its key, and clears the name's pending change (R7). It is the
   one way to create money.
 
@@ -352,7 +354,7 @@ other tests build blocks, so read them after step 8. Run:
 | A payment, an update, a request against a state | `PaymentFitsState`, `UpdateFitsState`; in a block `paymentError` (its block, its pin), `updateError`, `nameRequestError`, and `paymentSigned`, `updateSigned`, `nameRequestSigned` |
 | The balance cap | `CreditFitsBalanceCap` (for intake), `creditedBalance`, `withinBalanceCap` (rule 23) |
 | Evidence in a block | `evidenceFitsState`, `voteEvidenceError`, `proposalEvidenceError`, `maxEvidencePerBlock` |
-| The names a block freezes | `frozenNames` |
+| The names a block freezes | `frozenNames`: the payers its payments overdraw (`OverdrawingPayers`, step 4), and those its evidence, its freeze requests and the ⅔ action name |
 | Checking content against the pre-block state | `contentError` (steps C to H of spec 5.3) |
 | Applying checked content, in order | `applyContent`: payments, updates, requests, freezes, the governance action, due changes |
 | At least one name seated (R9, rule 24) | `seatsAName`, `LeavesANameSeated` |
@@ -493,8 +495,8 @@ passes closures.
 **Later steps take as given:**
 - A pooled entry fits the committed state, names a block within its window, and verified under its
   signer's key in that state. Each pool holds at most `MaxMempool` entries (0: no bound).
-- A payer's pooled payments and fees never exceed its balance, so an honest block never triggers the
-  overdraw ban; a payer never has a payment and a fee pooled for one block.
+- A payer's pooled payments and fees never exceed its balance, so an honest block never freezes a
+  payer for an overdraw; a payer never has a payment and a fee pooled for one block.
 - After each commit an entry goes when its block has passed, its signer's key changed, or it no
   longer fits the state or its payer's balance.
 
@@ -739,15 +741,16 @@ log waits for the next carry. Run (9 tests):
   them. The operator port serves every route, for the bank's own machines. The gossip port serves
   only the routes validators use. A node with no gossip port serves every route on its one port.
   Why: [api.md](api.md#two-ports-and-the-public-face).
-- **Files:** `node/httptransport.go`.
+- **Files:** `node/httptransport.go`, `node/jsonbound.go`.
 
 | Concept | Where |
 |---|---|
 | Sending to peers | `HTTPTransport`: `NewHTTPTransport` (one URL for each configured peer), `Broadcast` (a POST per peer, each on its own goroutine, on the route `gossipRoute` names), `SetPeers`, `Peers`. A peer is the list of its URLs: one for a configured peer, one for each IP address a validator publishes (step 19) |
 | One push, and its fallback | `post`: the peer's URLs in order; it tries the next one only when the connection fails: refused, unreachable, or not made within `peerDialTimeout` (2 s, not 1, since Linux sends a connection's first packet again after a second), which `NewHTTPTransport` sets on its client through `peerRoundTripper`. Once a request is sent, its outcome ends it, an answer of any status or the client's 5-second timeout: the peer may have taken the message |
 | A peer whose pushes fail | the `peerLogLines` map, keyed by the peer's URLs, each a `peerLogLine` (whether the last line said the pushes fail, and when): `post` logs a line only when the outcome differs from the last line about the peer, and at most one a minute (`peerLogInterval`), never one line per message |
-| The client of every request a node or a wallet makes: a timeout, and no redirect followed | `NewHTTPClient` |
-| The routes of each port | `Server`, `NewServer`; `Server.Handler`, the operator port's: every route (18); `Server.GossipHandler`, the gossip port's: the nine routes of `addGossipRoutes`, the seven messages validators relay and the status and checkpoint a validator catches up from, and `404` to anything else, a POST of a checkpoint included |
+| The client of every request a node or a wallet makes: a timeout, no redirect followed, and no compression asked for | `NewHTTPClient`, `UncompressedTransport` |
+| A JSON body someone else wrote, bounded in bytes and in values | `BoundedJSON`, `jsonValueCount`, `jsonWithinValueBound` (jsonbound.go) |
+| The routes of each port | `Server`, `NewServer`; `Server.Handler`, the operator port's: every route (18), behind `programsOnly`, which answers `403` to a request a web page made; `Server.GossipHandler`, the gossip port's: the nine routes of `addGossipRoutes`, the seven messages validators relay and the status and checkpoint a validator catches up from, and `404` to anything else, a POST of a checkpoint included |
 | Messages from peers only | `handleProposal`, `handleVote`, `handleGossipPayment` |
 | Messages from wallets only, on the operator port | `handlePay` (a signed `ledger.Receipt` for a newly pooled payment; `202` and none when the receipt could not be signed, as through a signer that is busy with another receipt or down) |
 | Messages from wallets and from peers that relay them | `handleAccountUpdate`, `handleNameRequest`, `handleParameterVote`, `handleReassignmentVote`: gossip on the gossip port; on the operator port, the bank's own submissions and the ones its fetcher passes on (step 21) |
@@ -755,7 +758,7 @@ log waits for the next carry. Run (9 tests):
 | Reads from the committed view | `handleStatus` (→ `statusOf`: the height in progress, the accounts, the network id, the last block's hash, and `confirmed` and `halted`, step 15), `handleResolve`; `NameRecord` (a name's record: its key, bank, freeze, pending change, `publicAddress`, `ipAddresses` and `tlsKeys` when set, description), `nameRecordOf`, `ResolveRecord` (a `NameRecord`, then the committed height and the state digest) |
 | The record routes | `handleRecord` (`?from=H`: heights H to H + 99), `handleLifelongRecord`, `recordFrom`; they read through `readRecord` (step 16) |
 | What a carrier brings, on the operator port only | `handleExportBundle` (`application/x-ndjson`), `handleImportBundle` (at most `MaxBundleBytes`; `409` with the reason for a refused bundle, else the counts), `handleImportCheckpoint` (`202` once adopted, else `409` with the reason) (step 17) |
-| Body bounds and answers | `decode`, `maxBodyBytes` (1 MiB), `maxProposalBytes` (2 MiB), `writeJSON` → `jsonAnswer`, the exact bytes a route answers, which the public folder copies (step 21) |
+| Body bounds and answers | `decode` (through `BoundedJSON`), `maxBodyBytes` (1 MiB), `maxProposalBytes` (2 MiB), `writeJSON` → `jsonAnswer`, the exact bytes a route answers, which the public folder copies (step 21) |
 
 **Go:** a `sync.RWMutex` guards data several goroutines share: `Lock` for a writer, `RLock` for
 readers. `HTTPTransport` needs one because the loop sets the peers (`resolvePeersFromState`, step
@@ -804,7 +807,8 @@ its brackets, so the port is not read as part of it.
 **Later steps take as given:**
 - Each node passes a message it took to its peers once, so a message crosses a multi-hop topology.
 - A validator takes its peers from the chain, from the moment it opens, only when every current
-  validator has published an IP address; otherwise it keeps its configured peers.
+  validator has published an IP address; otherwise it keeps its configured peers, and adds every
+  validator that has published.
 - It pushes to a validator at its IP addresses on the network's one gossip port, trying them in
   order (step 18). No name is looked up.
 
@@ -877,8 +881,8 @@ the chain lists, is refused by the three, which commit without it. Run (6 tests)
 | Content made on the loop | `publishAnswer` (→ `jsonAnswer`, step 18), `publishNameRecord` |
 | Writing off the loop | `publicFolderWriter`: `write`, `remove`, `queueChange` (a file queued again before its write starts keeps its place and takes the newer content), `writeQueue` (one file at a time), `writeFile` (through a temporary file of its own in `.incoming`, from `os.CreateTemp`, and a rename; no fsync), `waitUntilIdle` (which `Stop` waits on) |
 | The fetcher | cmd/fetcher `main` (`-listen`, `-folder`, `-record`, `-lifelong`, `-engine`, `-max-submissions-per-second`, 100 by default, and `-client-address-header` with `-cdn-addresses`), `Fetcher`, `NewFetcher` (the listed paths, each with its type and its `Cache-Control`; `hdls/frames` and `hdls/zone` among them) |
-| Only the listed paths | `ServeHTTP` (`404` for a path not in its one clean form), `handleResolveName` (`ledger.CanonicalName`), `handleResolveKey` (`keyPattern`), `handleResolveIPAddress` (`ledger.CanonicalIPAddress`), `handleRecordUnit` (`recordUnitPattern`; `immutable` once the unit is complete, by the status's `heightInProgress`), `serveFile` (regular files only, through `http.ServeContent`, with an `ETag` of the size and the modification time in nanoseconds, and no `Last-Modified`; a missing file is `404` with `max-age=1`) |
-| Submissions | `handleSubmission`: `no-store`; the global cap (`submissionLimit`, `allow`: `429` with `Retry-After: 1`); the body read whole, at most 1 MiB (`maxSubmissionBytes`; `413` above it); then the engine's operator port through `httputil.ReverseProxy` (`engineProxy`), whose answer comes back unchanged |
+| Only the listed paths | `ServeHTTP` (`404` for a path not in its one clean form, and for any query string), `handleResolveName` (`ledger.CanonicalName`), `handleResolveKey` (`keyPattern`), `handleResolveIPAddress` (`ledger.CanonicalIPAddress`), `handleRecordUnit` (`recordUnitPattern`; `immutable` once the unit is complete, by the status's `heightInProgress`), `serveFile` (regular files only, through `http.ServeContent`, with an `ETag` of the size and the modification time in nanoseconds, and no `Last-Modified`; a missing file is `404` with `max-age=1`) |
+| Submissions | `handleSubmission`: `no-store`; the global cap (`submissionLimit`, `allow`: `429` with `Retry-After: 1`); the body read whole, at most 1 MiB (`maxSubmissionBytes`; `413` above it); then the engine's operator port through `httputil.ReverseProxy` (`engineProxy`, which drops `Origin` and `Sec-Fetch-Site`: the operator port refuses a web page), whose answer comes back unchanged |
 | Who sent the most | `allow` counts each sender (`senders`, at most `maxCountedSenders` addresses) and whether the cap refused one; `reportSenders`, once a minute (`sendersReportInterval`) after a `429`: the `reportedSenders` addresses that sent the most, each with `namesListing` (its IP lookup file); `clientAddress`: the connection's address, or, on a connection from `cdnAddresses`, the last entry of the CDN's header; `addressPrefixes` |
 
 **Go:** a `sync.Cond` lets a goroutine wait for another: `idle.Wait()` unlocks the mutex, sleeps
@@ -1049,14 +1053,14 @@ one slot; `quickstart_test.go`; and `signing/remote_test.go`. Run (24 tests)
 | The key file and its passphrase | `loadOrCreateKey`, over `signing.KeyFile` (step 1): a missing file makes a new key; a plaintext key is sealed once a passphrase is given; a file with the public key only is refused, unless the wallet signs through a signer; `getPassphrase`, `newPassphrase`, `interactive`, `readSecret`, `passphraseEnvironmentVariable` |
 | The wallet | `Wallet`, `LoadOrCreateWallet` → `loadWallet` |
 | A bank's wallet through its signer | `signerSettings` (`-signer-url`, `-signer-client`, `-signer-secret-file`, all three or none); `readSignerClient`: the wallet file holds the bank's public key only, `{"publicKey": "<base64>"}`, and the client's secret comes from `signing.ReadSecretFile`; a wallet file with a private key is refused beside a signer |
-| What survives a restart | `walletState` (`<keyfile>.state`), `readWalletState`, `saveState` |
+| What survives a restart | `walletState` (`<keyfile>.state`), `readWalletState` (a file that does not read stops the wallet), `saveState` (whole or not at all), `saveStateOrLog` |
 | The pin | `walletPin` (`<keyfile>.trust`), `loadPin`, `savePin` |
 | One verified state | `Wallet.newestVerifiedState`, and `verifiedState`, which leaves out where the state came from: `nodeCheckpoint` (the node's `/hdls/checkpoint`, at most `node.MaxCheckpointBytes`; `reached` is false for no answer or an HTTP error status), then `verifyUnderPin`: `Checkpoint.Consistent`; at first use `servedNetworkID` and `Commit.Verify`, later `signedByPinned`, and `errBanksChanged` when only the set the checkpoint carries signed it; never older than `NewestHeight` (`errOlderState`) |
 | The newest state verified | the `newestCheckpoint` and `newestSource` fields ("node" or "file"), in memory only, which `verifyUnderPin` sets under the same lock as its height check. `newestVerifiedState` gives that state in place of the node's, with its source (`keptFrom`), only when the node's state is older (`errOlderState`), or, for a file, when the node's checkpoint can't be read; any other refusal as it is |
 | The pin follows the chain | `Wallet.movePin`, called by `verifyUnderPin` when the state carries another set and its commit is a quorum of it too; `replacePin` |
 | A checkpoint from a file | `Wallet.LoadCarriedCheckpoint`: a pin first (`pinnedNetworkID`), a text no longer than `node.MaxCheckpointBytes` (`errCheckpointTooLarge`), then `verifyUnderPin`, as for the node's, which keeps it as the newest state verified, from a "file" |
 | Signing for the pinned network; the wallet's name | `Wallet.signer` (a `signing.LocalSigner`, or, through a signer, a `signing.RemoteSigner`, step 24), `pinnedNetworkID`; `nameOfKey`, `registeredName` |
-| A bank's web server pinned by the chain | `tlsPinningTransport`, the transport of the wallet's clients (set in `loadWallet`): `RoundTrip`; `banksWithTLSKeysAt`, the banks of the newest verified state, not frozen, whose public address is the request's and that list TLS keys; `checkBankWebServer`, on each new connection: the SHA-256 of the certificate's key must be one that each such bank lists, and no certificate authority is asked. Any other request takes the standard check |
+| A bank's web server pinned by the chain | `tlsPinningTransport`, the transport of the wallet's clients (set in `loadWallet`): `RoundTrip`; `banksWithTLSKeysAt`, the one bank of the newest verified state, not frozen, whose public address is the request's, if it lists TLS keys, and none where two banks publish the address; `checkBankWebServer`, on each new connection: the SHA-256 of the certificate's key must be one that bank lists, and no certificate authority is asked. Any other request takes the standard check |
 
 **Go:** the wallet serves several pages at once, so `Wallet.mutex`, a plain `sync.Mutex` (`Lock`
 and `Unlock`, see step 18), guards its shared fields.
@@ -1106,7 +1110,7 @@ builds the real `cmd/signer` and runs it (it skips under `-short`), and `ui/tlsp
 | Posting to the node | `postJSON`: a `404` to one of the two certificate routes becomes "votes are submitted on the bank's operator node": a public face answers `404` to them ([ui/README.md](../ui/README.md#which-address-to-give--node)). Any other `404` names the path and the answer |
 | Name requests | `DraftNameRequest`, `SignNameRequest`, `SubmitNameRequest`, `requestFacts`, `hashName`, `defaultRequestLead`, `node.MaxRequestLookahead` |
 | The bank's desk | `customerChanges`, `pendingRow` |
-| Governance votes | `DraftParameters`, `DraftReassignment`, `fitsStateBeforeTheProof`, `parameterFacts`, `nameActionFacts`, `SignParameters`, `SignReassignment`, `handOver`, `SubmitParameters`, `SubmitReassignment`, `decodeVotes`, `incomplete` |
+| Governance votes | `DraftParameters`, `DraftReassignment`, `lastVoteBlockID` and `typedLastBlockID` (the last block the votes sign), `fitsStateBeforeTheProof`, `parameterFacts`, `nameActionFacts`, `SignParameters`, `SignReassignment`, `handOver`, `SubmitParameters`, `SubmitReassignment`, `decodeVotes`, `incomplete` |
 | The node's governance view | `Wallet.Governance`, which reads the node's own `GovernanceView` (step 13) |
 
 **Go:** `decodeVotes[CertificateType any]` is a generic function: the caller names the type it
@@ -1137,7 +1141,8 @@ the receipt tests of `security_test.go`. Run (47 tests):
 | Concept | Where |
 |---|---|
 | Starting the wallet | `main` (its flags), `walletPassword` (read before the wallet file; required unless `loopbackOnly`: a loopback IP address), `routes` |
-| Refusing other sites | `guard`, `sameOrigin`, `ownHost` |
+| Refusing other sites | `guard`, `sameOrigin`, `ownHost`; `ownText`: a page shows `?msg=` and `?err=` only on the wallet's own redirect |
+| One review, one payment | `handler.newReview`, `handler.takeReview`: the review's form carries a number the sign step uses once |
 | Asking for the password | `requirePassword`, behind `guard`: HTTP Basic auth, under any user name |
 | The main page | `handler.index`, `render` (`KeptFrom`, "file" or "node" when a kept state stands in, which the page marks "as of height H, from a file" or "as of height H, read before"), `execute`, `pageData`, `accountRow`; wallet.html |
 | Asking the other banks (behind, unchecked, aligned, stalled) | `Wallet.checkOtherBanks` (→ `statusURLAt` of each validator's `PublicAddress`, the URL from the address's scheme and host alone; a validator without one does not answer; `readStatus`, within the page's request), `bankCheck`, `bankHeight`, `heightOfAThird`; `otherBanksTimeout`, `behindTolerance`, `chainStallAfter` (2 × the heartbeat and the state's `BlockIntervalMs`) |
@@ -1186,7 +1191,7 @@ gossip on their gossip ports.
 | # | Where | Hop |
 |---|---|---|
 | 1 | wallet | The form posts to `/send`: `handler.send` → `Wallet.newestVerifiedState`, `Wallet.ReviewPayment` (→ `ledger.PaymentFitsState`, `ledger.CreditFitsBalanceCap`). The page shows `bakery`'s bank of record and signs nothing. |
-| 2 | wallet | The confirm step: `handler.send` → `Wallet.Send` → `verifiedState`, `signPayment` → `ReviewPayment`, `registeredName`, `nextPaymentBlockID` (from the verified state's height in progress, `State.Height + 1`), `Wallet.signer` → `ledger.SignPayment` → `LocalSigner.SignBase64` → `signBase64` → `LocalSigner.Sign` → `signing.Preimage`, `mldsa65Key.Sign`. POST `/hdls/pay` to the bank's public address. |
+| 2 | wallet | The confirm step: `handler.send` → `takeReview` (the review's number, once) → `Wallet.Send` → `verifiedState`, `signPayment` → `ReviewPayment`, `registeredName`, `nextPaymentBlockID` (from the verified state's height in progress, `State.Height + 1`), `Wallet.signer` → `ledger.SignPayment` → `LocalSigner.SignBase64` → `signBase64` → `LocalSigner.Sign` → `signing.Preimage`, `mldsa65Key.Sign`. POST `/hdls/pay` to the bank's public address. |
 | 3 | the bank's fetcher | `Fetcher.ServeHTTP` → `handleSubmission` → `submissionLimit.allow`, the body read (at most 1 MiB), `engineProxy` → POST `/hdls/pay` on the engine's operator port. |
 | 4 | node, off the loop | `Server.handlePay` → `decode`, `Node.AdmitPayment` → `checkPayment` → `paymentIntakeError` (→ `ledger.PaymentFitsState`, `ledger.CreditFitsBalanceCap`), `ledger.VerifyPayment` → `signing.VerifyBase64` → `signing.Verify` → `signing.Preimage`, `mldsa65.Verify`. |
 | 5 | node, on the loop | `enqueue` → `run` → `handle` (`eventPayment`) → `admitPayment` → `paymentIntakeError` again, the payer's key unchanged, `mempool.contains`, `requests.paysFeeIn` (no fee of the payer for that block), the overdraw guard (`mempool.outgoingFor`, `requests.feesOf`, `ledger.AccountAmount`), `mempool.add`, `relay` → `HTTPTransport.Broadcast`; `wakeIfIdle` → `startHeight` if the node was idle. The verdict goes back on the `admit` channel, where `AdmitPayment` waits in `awaitAdmission`. |
@@ -1255,7 +1260,7 @@ a double-signer): `go test -race ./...` and `go test -C ui -race ./...`.
 | `cmd/keygen/` | main.go: 1 |
 | `consensus/` | errors.go, validator.go, vote.go, commit.go, proposal.go, evidence.go, voteset.go: 2; driver.go: 9 |
 | `ledger/` | amount.go, name.go, address.go, ledger.go, digest.go, parameters.go, topology.go: 3; payment.go, account_update.go, receipt.go: 4; name_request.go: 5; governance.go, reassignment.go: 6; validators.go, genesis.go: 7; hash.go, block.go: 8 |
-| `node/` | messages.go: 10; node.go: 10 to 12; mempool.go, updatepool.go, requestpool.go: 11; idle.go: 12; proofs.go, governance.go, reassignment.go: 13; persist.go: 14; sync.go: 15, and its pull, 22; alarms.go: 15; record.go, frames.go: 16; bundle.go: 17; httptransport.go: 18; relay.go, topology.go, peerdns.go: 19; allowlist.go: 20; publicfolder.go, zone.go: 21 |
+| `node/` | messages.go: 10; node.go: 10 to 12; mempool.go, updatepool.go, requestpool.go: 11; idle.go: 12; proofs.go, governance.go, reassignment.go: 13; persist.go: 14; sync.go: 15, and its pull, 22; alarms.go: 15; record.go, frames.go: 16; bundle.go: 17; httptransport.go, jsonbound.go: 18; relay.go, topology.go, peerdns.go: 19; allowlist.go: 20; publicfolder.go, zone.go: 21 |
 | `cmd/fetcher/` | main.go: 21 |
 | `cmd/server/` | config.go, main.go: 23 |
 | `cmd/demo/` | main.go: 23 |

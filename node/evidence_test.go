@@ -209,7 +209,7 @@ func TestProofIsDroppedWhenTheKeyChanges(t *testing.T) {
 	self := network.nonProposer(1)
 	cheat := (self + 1) % 4
 	node, _ := network.node(self)
-	action := ledger.Reassignment{Name: network.name(cheat), NewKey: testSigner("re-keyed").PublicKeyBase64()}
+	action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: network.name(cheat), NewKey: testSigner("re-keyed").PublicKeyBase64()}
 	action, err := ledger.SignReassignmentNewKey(testSigner("re-keyed"), action)
 	if err != nil {
 		t.Fatal(err)

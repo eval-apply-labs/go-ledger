@@ -124,7 +124,12 @@ lets DNS and firewalls read the names, and lets a joining node trust no single p
   next), asks every validator, and stops with an alarm when two valid commits disagree.
 
 The Phase 4 spec is [`review/phase4_spec.md`](review/phase4_spec.md), and its build record
-[`review/phase4_progress.md`](review/phase4_progress.md). What is left to do is in
+[`review/phase4_progress.md`](review/phase4_progress.md).
+
+A second review, of 2026-11-18, is in [`review/fresh_review_2026-11-18.md`](review/fresh_review_2026-11-18.md),
+with its fixes. Two of them make another new genesis: a governance vote signs the last block that may
+carry it, and payments that together overdraw their payer freeze its name, where they destroyed its
+balance. What is left to do is in
 [`TODO.md`](TODO.md). The words and the finding ids (A1, C1, E1, Q1, R1 and the rest) are explained
 in [`docs/glossary.md`](docs/glossary.md).
 

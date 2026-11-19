@@ -40,7 +40,7 @@ func TestResolvePeersFromOnChainAddresses(t *testing.T) {
 	validatorNode := New(testConfig(gossipChain("self", "peer-one", "peer-two"), "self", testGenesis(publishedAccounts(), time.Second, 0)), NewHTTPTransport(nil))
 
 	want := [][]string{{"http://10.0.0.2:8090", "http://[2001:db8::2]:8090"}, {"http://10.0.0.3:8090"}}
-	if resolvedAddresses := validatorNode.resolvedPeerAddresses(); !reflect.DeepEqual(resolvedAddresses, want) {
+	if resolvedAddresses, complete := validatorNode.resolvedPeerAddresses(); !complete || !reflect.DeepEqual(resolvedAddresses, want) {
 		t.Fatalf("should resolve the two other validators' gossip URLs, and never its own: got %v, want %v", resolvedAddresses, want)
 	}
 }
@@ -50,7 +50,8 @@ func TestResolvePeersFromOnChainAddresses(t *testing.T) {
 // topology, and with maxPeers 0 to every other validator. A node whose name is not a validator (an
 // observer or a merchant's node) has no place in it, so it keeps its configured peers; it used to get
 // the empty neighbour list, and accepted and receipted payments it never relayed (E41). Until every
-// validator has an IP address, every node keeps its configured peers.
+// validator has an IP address, a validator keeps its configured peers, with every other validator that
+// has published.
 func TestResolvePeersAtOpen(t *testing.T) {
 	names := []string{"bank-2", "bank-3", "bank-4", "founder"}
 	var accounts []ledger.Account
@@ -79,34 +80,64 @@ func TestResolvePeersAtOpen(t *testing.T) {
 	}
 	withoutAddress := slices.Clone(accounts)
 	withoutAddress[2].IPAddresses = nil // one validator has no IP address yet
-	if peers := peersAtOpen("founder", 2, withoutAddress); !reflect.DeepEqual(peers, configuredPeers) {
-		t.Errorf("peers = %v while a validator has no address, want the configured peers", peers)
+	want := [][]string{{"http://configured:8080"}, {"http://10.0.0.1:8090"}, {"http://10.0.0.2:8090"}}
+	if peers := peersAtOpen("founder", 2, withoutAddress); !reflect.DeepEqual(peers, want) {
+		t.Errorf("peers = %v while a validator has no address, want the configured peers and the two that published", peers)
+	}
+	if peers := peersAtOpen("observer", 2, withoutAddress); !reflect.DeepEqual(peers, configuredPeers) {
+		t.Errorf("observer peers = %v while a validator has no address, want its configured peers", peers)
 	}
 }
 
-// Until every current validator has published an IP address, a node keeps its configured peers, and
-// it goes back to them when a validator's addresses disappear (it clears them).
-func TestIncompletePeerResolutionFallsBackToConfiguredPeers(t *testing.T) {
+// Until every current validator has published an IP address, a node keeps its configured peers, with
+// every other validator that has published, and it goes back to them when a validator's addresses
+// disappear (it clears them).
+func TestIncompletePeerResolutionKeepsThePublishedValidators(t *testing.T) {
 	everyonePublished := publishedAccounts() // peer-one, peer-two, self
 	peerTwoUnpublished := append([]ledger.Account(nil), everyonePublished...)
 	peerTwoUnpublished[1].IPAddresses = nil
-	configuredPeers := [][]string{{"http://configured-one:8080"}, {"http://configured-two:8080"}}
+	peerOne := []string{"http://10.0.0.2:8090", "http://[2001:db8::2]:8090"}
+	incompletePeers := [][]string{{"http://configured-one:8080"}, {"http://configured-two:8080"}, peerOne}
 	transport := NewHTTPTransport([]string{"http://configured-one:8080", "http://configured-two:8080"})
 	validatorNode := New(testConfig(gossipChain("self", "peer-one", "peer-two"), "self", testGenesis(peerTwoUnpublished, time.Second, 0)), transport)
 
 	validatorNode.resolvePeersFromState()
-	if peers := transport.Peers(); !reflect.DeepEqual(peers, configuredPeers) {
-		t.Fatalf("with a validator's address missing the configured peers must stay, got %v", peers)
+	if peers := transport.Peers(); !reflect.DeepEqual(peers, incompletePeers) {
+		t.Fatalf("with a validator's address missing the peers must be the configured ones and the validator that published, got %v", peers)
 	}
 	validatorNode.state.Accounts = everyonePublished
 	validatorNode.resolvePeersFromState()
-	if resolvedPeers := transport.Peers(); !reflect.DeepEqual(resolvedPeers, [][]string{{"http://10.0.0.2:8090", "http://[2001:db8::2]:8090"}, {"http://10.0.0.3:8090"}}) {
+	if resolvedPeers := transport.Peers(); !reflect.DeepEqual(resolvedPeers, [][]string{peerOne, {"http://10.0.0.3:8090"}}) {
 		t.Fatalf("with every address published the resolved peers must be used, got %v", resolvedPeers)
 	}
 	validatorNode.state.Accounts = peerTwoUnpublished // peer two's address is gone
 	validatorNode.resolvePeersFromState()
-	if peers := transport.Peers(); !reflect.DeepEqual(peers, configuredPeers) {
-		t.Fatalf("once an address disappears the configured peers must be restored, got %v", peers)
+	if peers := transport.Peers(); !reflect.DeepEqual(peers, incompletePeers) {
+		t.Fatalf("once an address disappears the configured peers must be back, with the validator that still publishes, got %v", peers)
+	}
+	for index := range peerTwoUnpublished {
+		peerTwoUnpublished[index].IPAddresses = nil // and once none publishes, the configured peers alone
+	}
+	validatorNode.resolvePeersFromState()
+	if peers := transport.Peers(); !reflect.DeepEqual(peers, incompletePeers[:2]) {
+		t.Fatalf("with no address published the configured peers must be restored, got %v", peers)
+	}
+}
+
+// A bank's config need list no peers. One validator that clears its own addresses then takes itself
+// out of the others' peers, and no one else: the others still gossip to each other.
+func TestAValidatorClearingItsAddressesLeavesTheOthersTheirPeers(t *testing.T) {
+	transport := NewHTTPTransport(nil)
+	validatorNode := New(testConfig(gossipChain("self", "peer-one", "peer-two"), "self", testGenesis(publishedAccounts(), time.Second, 0)), transport)
+	if peers := transport.Peers(); len(peers) != 2 {
+		t.Fatalf("premise: with every address published the node gossips to the other two, not %v", peers)
+	}
+	cleared := append([]ledger.Account(nil), validatorNode.state.Accounts...)
+	cleared[1].IPAddresses = nil // peer-two clears its addresses by an update
+	validatorNode.state.Accounts = cleared
+	validatorNode.resolvePeersFromState()
+	if peers := transport.Peers(); !reflect.DeepEqual(peers, [][]string{{"http://10.0.0.2:8090", "http://[2001:db8::2]:8090"}}) {
+		t.Fatalf("after peer-two cleared its addresses the node must still gossip to peer-one, got %v", peers)
 	}
 }
 

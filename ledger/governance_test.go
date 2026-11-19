@@ -23,7 +23,7 @@ func testValidators(names ...string) *consensus.ValidatorSet {
 // parameterVote is the test validator `name`'s vote for newParameters replacing the parameters that
 // hash to previousDigest, at the governance sequence.
 func parameterVote(name string, newParameters LedgerParameters, previousDigest [32]byte, sequence int64) ParameterVote {
-	vote, _ := SignParameterVote(testSigner(name), name, newParameters, previousDigest, sequence)
+	vote, _ := SignParameterVote(testSigner(name), name, ParameterChange{NewParameters: newParameters, PreviousParametersDigest: previousDigest, Sequence: sequence, LastBlockID: testLastBlockID})
 	return vote
 }
 
@@ -40,9 +40,9 @@ func TestParameterChangeRequiresTwoThirds(t *testing.T) {
 	voteBy := func(name string) ParameterVote { return parameterVote(name, proposed, previousDigest, 0) } // genesis governance sequence 0
 
 	// All three approve (>= quorum): the change is valid and, applied in a block, amends the params.
-	ratified := &ParameterChange{NewParameters: proposed, PreviousParametersDigest: previousDigest,
+	ratified := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: previousDigest,
 		Votes: []ParameterVote{voteBy("v0"), voteBy("v1"), voteBy("v2")}}
-	if !ratified.Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if !ratified.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("a change approved by all validators should be ratified")
 	}
 	previousState := LedgerState{Accounts: []Account{namedAccount("v0", "1"), namedAccount("v1", "1"), namedAccount("v2", "1")}, Parameters: current}
@@ -56,9 +56,9 @@ func TestParameterChangeRequiresTwoThirds(t *testing.T) {
 	}
 
 	// Only one of three approves (< quorum): not ratified, and a block carrying it is rejected.
-	subQuorum := &ParameterChange{NewParameters: proposed, PreviousParametersDigest: previousDigest,
+	subQuorum := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: previousDigest,
 		Votes: []ParameterVote{voteBy("v0")}}
-	if subQuorum.Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if subQuorum.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("a sub-⅔ change must not be ratified")
 	}
 	rejected := block
@@ -71,16 +71,16 @@ func TestParameterChangeRequiresTwoThirds(t *testing.T) {
 	// does not complete the quorum.
 	misattributed := voteBy("v0")
 	misattributed.Validator = "v2"
-	forged := &ParameterChange{NewParameters: proposed, PreviousParametersDigest: previousDigest,
+	forged := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: previousDigest,
 		Votes: []ParameterVote{voteBy("v0"), voteBy("v1"), misattributed}}
-	if forged.Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if forged.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("a vote naming v2 but signed under v0's key was counted")
 	}
 
 	// All or nothing: a full quorum with one bad vote in front of it is not ratified (spec 4.9).
-	padded := &ParameterChange{NewParameters: proposed, PreviousParametersDigest: previousDigest,
+	padded := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: previousDigest,
 		Votes: []ParameterVote{misattributed, voteBy("v0"), voteBy("v1"), voteBy("v2")}}
-	if padded.Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if padded.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("a change with a full quorum and one bad vote was ratified: one bad vote must make it invalid")
 	}
 
@@ -89,7 +89,7 @@ func TestParameterChangeRequiresTwoThirds(t *testing.T) {
 	if nextState.GovernanceSequence != 1 {
 		t.Fatalf("applying a governance action should bump the sequence to 1, got %d", nextState.GovernanceSequence)
 	}
-	if ratified.Valid(signing.NetworkScheme(), testNetwork, validators, current, nextState.GovernanceSequence) {
+	if ratified.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current, GovernanceSequence: nextState.GovernanceSequence}) {
 		t.Fatal("a certificate must not re-apply once the governance sequence has advanced (replay guard)")
 	}
 }
@@ -107,15 +107,15 @@ func TestParameterChangeEnforcesTimingCoupling(t *testing.T) {
 		for _, name := range []string{"v0", "v1", "v2"} {
 			votes = append(votes, parameterVote(name, profile, previousDigest, 0))
 		}
-		return &ParameterChange{NewParameters: profile, PreviousParametersDigest: previousDigest, Votes: votes}
+		return &ParameterChange{LastBlockID: testLastBlockID, NewParameters: profile, PreviousParametersDigest: previousDigest, Votes: votes}
 	}
 	tooShort, longEnough := DefaultParameters(), DefaultParameters()
 	tooShort.StepTimeoutMs, tooShort.MaxPeers = 300, 2
 	longEnough.StepTimeoutMs, longEnough.MaxPeers = 600, 2
-	if makeChange(tooShort).Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if makeChange(tooShort).Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("a profile whose step timeout can't cover the fan-out must be rejected even with a full quorum")
 	}
-	if !makeChange(longEnough).Valid(signing.NetworkScheme(), testNetwork, validators, current, 0) {
+	if !makeChange(longEnough).Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current}) {
 		t.Fatal("the same fan-out with a long-enough step timeout should be accepted")
 	}
 }
@@ -132,11 +132,11 @@ func TestParameterChangeRejectsChainHaltingTimings(t *testing.T) {
 		return profile
 	}
 	ratified := func(profile LedgerParameters) bool {
-		change := &ParameterChange{NewParameters: profile, PreviousParametersDigest: current.Digest()}
+		change := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: profile, PreviousParametersDigest: current.Digest()}
 		for _, name := range []string{"v0", "v1", "v2"} {
 			change.Votes = append(change.Votes, parameterVote(name, profile, current.Digest(), 0))
 		}
-		return change.Valid(signing.NetworkScheme(), testNetwork, validators, current, 0)
+		return change.Valid(signing.NetworkScheme(), testNetwork, validators, LedgerState{Parameters: current})
 	}
 	for _, timing := range [][2]int64{
 		{86_400_000_000, 3000}, {9_000_000_000_000, 3000}, {1000, 9_000_000_000_000}, {1000, math.MaxInt64},
@@ -180,7 +180,7 @@ func TestEveryParameterIsInTheDigest(t *testing.T) {
 		if (LedgerState{Parameters: changed}).Digest() == (LedgerState{Parameters: base}).Digest() {
 			t.Errorf("changing %s does not change the state digest", name)
 		}
-		if VerifyParameterVote(signing.NetworkScheme(), testNetwork, testSigner("v0").PublicKeyBase64(), changed, [32]byte{}, 0, vote) {
+		if VerifyParameterVote(signing.NetworkScheme(), testNetwork, testSigner("v0").PublicKeyBase64(), ParameterChange{NewParameters: changed, PreviousParametersDigest: [32]byte{}, Sequence: 0, LastBlockID: testLastBlockID}, vote) {
 			t.Errorf("a vote for the defaults still verifies with %s changed", name)
 		}
 	}
@@ -251,7 +251,7 @@ func TestLoweredCapAppliesFromTheNextBlock(t *testing.T) {
 	previous.Parameters.MaxAccountBalance = rational("500")
 	lowered := parametersCosting(rational("0.1"))
 	lowered.MaxAccountBalance = rational("100")
-	change := &ParameterChange{NewParameters: lowered, PreviousParametersDigest: previous.Parameters.Digest(),
+	change := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: lowered, PreviousParametersDigest: previous.Parameters.Digest(),
 		Votes: []ParameterVote{parameterVote("validator", lowered, previous.Parameters.Digest(), 0)}}
 
 	lowering := ProposeBlock(chain, previous, zeroHash, zeroHash, BlockContent{Payments: []Payment{signedPayment("payer", "payee", "300.1", 1)}, ParameterChange: change})

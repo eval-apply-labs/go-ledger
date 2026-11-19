@@ -45,11 +45,10 @@ does not mint, and the banks are paid from the treasury, as public work). So:
   [setting the fee](#setting-the-fee)).
 - Every registration, key change and bank change burns one **new-key fee** from whoever requests it.
 
-One more rule removes money: a block in which one payer's payments together overdraw it destroys
-the balance that payer had before the block and cancels its payments; money paid to it in that
-block still lands (`ledger.ProcessPayments`). Every intake point refuses a payment that
-would overdraw its payer, so honest nodes never build such a block (see
-[security.md](security.md#fixed-by-construction)).
+An overdraw removes no money: a block in which one payer's payments together overdraw it moves none
+of them, keeps the payer's balance and freezes its name; money paid to it in that block still lands
+(`ledger.OverdrawingPayers`). Every intake point refuses a payment that would overdraw its payer, so
+honest nodes never build such a block (see [security.md](security.md#fixed-by-construction)).
 
 Nothing else removes money on its own. A validator caught double-signing is **frozen**, not fined:
 its name leaves the validator set and its balance stays where it is. A holder can freeze their own
@@ -137,9 +136,9 @@ lever**:
 
 Over any period, the supply moves by:
 
-    net supply change  =  treasury mints (⅔ votes)  −  fees burned  −  ⅔ reductions  −  overdraw bans
+    net supply change  =  treasury mints (⅔ votes)  −  fees burned  −  ⅔ reductions
 
-The last term is zero while every node is honest (above). Taxes are not in it: a tax paid into the
+Taxes are not in it: a tax paid into the
 treasury moves money, it does not destroy it. What the treasury takes in and does not spend is out of
 circulation all the same, and a ⅔ reduction of the treasury's balance destroys it for good.
 

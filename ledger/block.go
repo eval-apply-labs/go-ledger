@@ -273,10 +273,11 @@ func proposalEvidenceError(chain Chain, previousState LedgerState, height int64,
 	return err
 }
 
-// frozenNames is F, the names a block freezes (spec 5.3 rule 11): those its evidence and its freeze
-// requests are about, and the ⅔ action's name when the action freezes it.
-func frozenNames(content BlockContent) map[string]bool {
-	frozen := map[string]bool{}
+// frozenNames is F, the names a block freezes (spec 5.3 rule 11): the payers its payments together
+// overdraw (OverdrawingPayers), those its evidence and its freeze requests are about, and the ⅔ action's
+// name when the action freezes it.
+func frozenNames(previousState LedgerState, content BlockContent) map[string]bool {
+	frozen := OverdrawingPayers(previousState.Accounts, content.Payments, previousState.Parameters.TransactionCost)
 	for _, evidence := range content.VoteEvidence {
 		frozen[evidence.Name] = true
 	}
@@ -296,7 +297,7 @@ func frozenNames(content BlockContent) map[string]bool {
 
 // applyContent applies a block's content, which its caller has checked, to previousState, whose set is
 // validators, in the order of spec 5.3 step I: payments, updates, name requests other than freezes, the
-// freezes from every source (evidence, freeze requests, the ⅔ action), which take no money (R5), the ⅔
+// freezes from every source (an overdraw, evidence, freeze requests, the ⅔ action), which take no money (R5), the ⅔
 // action's other parts, then the changes that fall due; the result is at the next height, with the new
 // parameters if a parameter change applied, and the governance sequence moved on by the governance
 // action.
@@ -306,7 +307,7 @@ func applyContent(previousState LedgerState, validators *consensus.ValidatorSet,
 	accounts := ProcessPayments(previousState.Accounts, content.Payments, parameters.TransactionCost)
 	accounts = applyAccountUpdates(accounts, content.AccountUpdates)
 	accounts = applyNameRequests(accounts, content.NameRequests, height+parameters.ChangeDelayBlocks)
-	accounts = freezeNames(accounts, frozenNames(content))
+	accounts = freezeNames(accounts, frozenNames(previousState, content))
 	if content.ParameterChange != nil {
 		parameters = content.ParameterChange.NewParameters // ⅔ of validators approved this amendment
 		sequence++
@@ -392,7 +393,7 @@ func ProposeBlock(chain Chain, previousState LedgerState, previousBlockHash, non
 	block := Block{Height: height, PreviousBlockHash: previousBlockHash, ValidatorsHash: ValidatorsHash(validators.Validators()), Nonce: nonce}
 	carried := &block.Content
 	switch {
-	case content.ParameterChange != nil && content.ParameterChange.Valid(chain.Scheme, chain.NetworkID, validators, previousState.Parameters, previousState.GovernanceSequence):
+	case content.ParameterChange != nil && content.ParameterChange.Valid(chain.Scheme, chain.NetworkID, validators, previousState):
 		carried.ParameterChange = content.ParameterChange
 	case content.Reassignment != nil && content.Reassignment.Valid(chain.Scheme, chain.NetworkID, validators, previousState):
 		carried.Reassignment = content.Reassignment
@@ -421,7 +422,7 @@ func ProposeBlock(chain Chain, previousState LedgerState, previousBlockHash, non
 	}
 
 	powerIgnoringFreezes := powerIgnoringFreezes(chain.ValidatorRule, previousState) // what the cap counts
-	frozenByTheBlock := frozenNames(*carried)                                        // F so far: the freezes carried
+	frozenByTheBlock := frozenNames(previousState, *carried)                         // F so far: the freezes carried
 	// canFreeze is the check of an evidence item against name, at signedHeight, all but its signatures:
 	// the block has room for it, name is not locked, the item fits the state, and the one-third cap holds
 	// with name frozen too. It returns name's current key, which the signatures must verify under.
@@ -533,7 +534,7 @@ func contentError(chain Chain, previousState LedgerState, validators *consensus.
 	switch {
 	case content.ParameterChange != nil && content.Reassignment != nil:
 		return errors.New("the block carries two governance actions, which would bind the same sequence")
-	case content.ParameterChange != nil && !content.ParameterChange.Valid(chain.Scheme, chain.NetworkID, validators, previousState.Parameters, previousState.GovernanceSequence):
+	case content.ParameterChange != nil && !content.ParameterChange.Valid(chain.Scheme, chain.NetworkID, validators, previousState):
 		return errors.New("the parameter change is not ratified against this state by a > ⅔ quorum of the set")
 	case content.Reassignment != nil && !content.Reassignment.Valid(chain.Scheme, chain.NetworkID, validators, previousState):
 		return errors.New("the ⅔ name action is not valid against this state, or not ratified by a > ⅔ quorum of the set")
@@ -665,7 +666,7 @@ func contentError(chain Chain, previousState LedgerState, validators *consensus.
 	}
 
 	// H. The one-third cap, only when the block carries evidence.
-	if len(evidenceNames) > 0 && !withinOneThirdCap(powerIgnoringFreezes(chain.ValidatorRule, previousState), validators, previousState.Accounts, frozenNames(content)) {
+	if len(evidenceNames) > 0 && !withinOneThirdCap(powerIgnoringFreezes(chain.ValidatorRule, previousState), validators, previousState.Accounts, frozenNames(previousState, content)) {
 		return errors.New("the block's freezes would bring the frozen names to a third or more of the power (rule 22)")
 	}
 	return nil

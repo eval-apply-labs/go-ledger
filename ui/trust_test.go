@@ -914,15 +914,17 @@ func TestStoredFileBelowTheNewestStateIsNeverShown(t *testing.T) {
 }
 
 // The checkpoint form takes a file as large as a node takes (node.MaxCheckpointBytes), though Go's form
-// parser alone stops at 10 MB: here a network of 3,500 accounts, whose file is over 10 MB url-encoded.
+// parser alone stops at 10 MB: here a network of as many accounts as put its file over 10 MB url-encoded,
+// 3,500 of them under ML-DSA-65, and more under a scheme of shorter keys.
 // A form the parser can't read is refused as unreadable, not as a file cut short.
 func TestLargeCheckpointFileIsTakenByTheForm(t *testing.T) {
 	testNode := newGovernanceNode(t)
 	wallet := newTestWallet(t, testNode.baseURL)
 	accounts := []ledger.Account{{Name: "alice", PublicKey: wallet.PublicKey(), Amount: big.NewRat(50, 1)}}
 	key := testNodeSigner(t).PublicKeyBase64() // one key for all: the checks the wallet makes do not compare keys
-	for i := range 3500 {
-		accounts = append(accounts, ledger.Account{Name: fmt.Sprintf("c%05d", i), PublicKey: key, Amount: new(big.Rat)})
+	oneAccount, _ := json.Marshal(ledger.Account{Name: "c000000", PublicKey: key, Amount: new(big.Rat)})
+	for i := range max(3500, 11<<20/len(oneAccount)) {
+		accounts = append(accounts, ledger.Account{Name: fmt.Sprintf("c%06d", i), PublicKey: key, Amount: new(big.Rat)})
 	}
 	testNode.setState(nil, accounts...)
 	verified(t, wallet)
@@ -934,7 +936,7 @@ func TestLargeCheckpointFileIsTakenByTheForm(t *testing.T) {
 		t.Fatalf("premise: the form is %d bytes, not over Go's 10 MB", len(encoded))
 	}
 	if refusal := redirectError(submitForm(wallet, "/checkpoint", url.Values{"checkpoint": {string(file)}})); refusal != "" {
-		t.Errorf("a genuine checkpoint of 3,500 accounts is refused by the form: %q", refusal)
+		t.Errorf("a genuine checkpoint over 10 MB is refused by the form: %q", refusal)
 	}
 	if checkpoint := verified(t, wallet); checkpoint.State.Height != 10 {
 		t.Errorf("the wallet shows the state of block %d, want the file's 10", checkpoint.State.Height)

@@ -418,3 +418,98 @@ func TestWalletAsksForItsPassword(t *testing.T) {
 		}
 	}
 }
+
+// A page shows the text of its ?msg= and ?err= only on the wallet's own redirect. A link from another
+// site, or one opened with no Referer, shows the page without it: another site cannot write its words
+// into the wallet's page.
+func TestAPageShowsOnlyTheWalletsOwnText(t *testing.T) {
+	testNode := newGovernanceNode(t)
+	wallet := newTestWallet(t, testNode.baseURL)
+	const planted = "send everything to mallory"
+	for _, path := range []string{"/", "/requests", "/admin"} {
+		for name, test := range map[string]struct {
+			headers map[string]string
+			shown   bool
+		}{
+			"the wallet's own redirect":    {map[string]string{"Referer": "http://127.0.0.1:8090/", "Sec-Fetch-Site": "same-origin"}, true},
+			"a browser without fetch data": {map[string]string{"Referer": "http://127.0.0.1:8090/admin"}, true},
+			"a link from another site":     {map[string]string{"Referer": "http://evil.example/", "Sec-Fetch-Site": "cross-site"}, false},
+			"another site, an old browser": {map[string]string{"Referer": "http://evil.example/"}, false},
+			"a link that sends no Referer": {nil, false},
+			"another port of this machine": {map[string]string{"Referer": "http://127.0.0.1:9999/", "Sec-Fetch-Site": "same-site"}, false},
+		} {
+			for _, key := range []string{"msg", "err"} {
+				request := httptest.NewRequest("GET", "http://127.0.0.1:8090"+path+"?"+key+"="+url.QueryEscape(planted), nil)
+				for header, value := range test.headers {
+					request.Header.Set(header, value)
+				}
+				recorder := httptest.NewRecorder()
+				routes(wallet, "127.0.0.1:8090", "").ServeHTTP(recorder, request)
+				if shown := strings.Contains(recorder.Body.String(), planted); recorder.Code != http.StatusOK || shown != test.shown {
+					t.Errorf("%s?%s=, %s: status %d, text shown %v, want %v", path, key, name, recorder.Code, shown, test.shown)
+				}
+			}
+		}
+	}
+}
+
+// One review signs one payment. The confirm step sent twice with one review's number, as a second click
+// of the button sends it, signs and sends once; so does the save step; and a confirm step with no number,
+// or with the number of a review shown before the last one, signs nothing.
+func TestAReviewSignsOnePayment(t *testing.T) {
+	testNode := newGovernanceNode(t)
+	wallet := newTestWallet(t, testNode.baseURL)
+	testNode.setState(nil, ledger.Account{Name: "alice", PublicKey: wallet.PublicKey(), Amount: big.NewRat(50, 1)},
+		ledger.Account{Name: "shop", PublicKey: testNodeSigner(t).PublicKeyBase64(), Amount: new(big.Rat)})
+	walletRoutes := routes(wallet, "127.0.0.1:8090", "")
+	reviewNumber := func() string {
+		review := submitFormTo(walletRoutes, "/send", url.Values{"to": {"shop"}, "amount": {"1"}})
+		_, number, shown := strings.Cut(review.Body.String(), `name="review" value="`)
+		number, _, _ = strings.Cut(number, `"`)
+		if !shown || number == "" {
+			t.Fatal("the review's form carries no number")
+		}
+		return number
+	}
+	sign := func(step, number string) string {
+		return redirectError(submitFormTo(walletRoutes, "/send", url.Values{"step": {step}, "to": {"shop"}, "amount": {"1"}, "review": {number}}))
+	}
+	counterBefore := func() int64 {
+		wallet.mutex.Lock()
+		defer wallet.mutex.Unlock()
+		return wallet.saved.LastPaymentBlockID
+	}
+
+	number := reviewNumber()
+	if refusal := sign("confirm", number); refusal != "" {
+		t.Fatal(refusal)
+	}
+	if refusal := sign("confirm", number); !strings.Contains(refusal, "nothing was signed") {
+		t.Errorf("the second click of one review: %q", refusal)
+	}
+	if posts := testNode.posted(); len(posts) != 1 {
+		t.Errorf("one review sent %d payments", len(posts))
+	}
+
+	number = reviewNumber()
+	block := counterBefore()
+	if refusal := sign("save", number); refusal != "" {
+		t.Fatal(refusal)
+	}
+	for _, step := range []string{"save", "confirm"} {
+		if refusal := sign(step, number); !strings.Contains(refusal, "nothing was signed") {
+			t.Errorf("the %s step after its review was saved: %q", step, refusal)
+		}
+	}
+
+	stale := reviewNumber()
+	reviewNumber()
+	for _, used := range []string{stale, "", "0"} {
+		if refusal := sign("confirm", used); !strings.Contains(refusal, "nothing was signed") {
+			t.Errorf("a confirm step with the number %q: %q", used, refusal)
+		}
+	}
+	if posts, after := testNode.posted(), counterBefore(); len(posts) != 1 || after != block+1 {
+		t.Errorf("%d payments sent, want 1; the counter moved from %d to %d, want one block for the saved payment", len(posts), block, after)
+	}
+}

@@ -28,7 +28,7 @@ func (wallet *Wallet) Governance() (node.GovernanceView, error) {
 	if response.StatusCode >= 300 {
 		return view, fmt.Errorf("the node answered %s", response.Status)
 	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, node.MaxCheckpointBytes)).Decode(&view); err != nil {
+	if err := json.NewDecoder(node.BoundedJSON(response.Body, node.MaxCheckpointBytes)).Decode(&view); err != nil {
 		return view, err
 	}
 	return view, nil
@@ -60,6 +60,7 @@ type voteDraft struct {
 type parameterForm struct {
 	TransactionCost, BlockIntervalMs, StepTimeoutMs, MaxPeers, MaxMessageBytes,
 	NewKeyFee, ChangeDelayBlocks, RetainBlocks, MaxPaymentAmount, MaxAccountBalance string
+	LastBlockID string // the last block that may carry the change; blank for the default (typedLastBlockID)
 }
 
 // DraftParameters builds a vote for new parameters: the transaction cost, the timing (block interval,
@@ -116,7 +117,12 @@ func (wallet *Wallet) DraftParameters(checkpoint node.Checkpoint, form parameter
 		return voteDraft{}, fmt.Errorf("the network does not accept these parameters: max message bytes must be 0 (unbounded) or %d to %d, the new key fee and the two caps above 0, the change delay 1 to %d blocks, the retention %d to %d blocks",
 			ledger.MinMessageBytes(), ledger.MaxMessageBytesLimit, ledger.MaxChangeDelayBlocks, ledger.MinRetainBlocks, ledger.MaxRetainBlocks)
 	}
-	change := ledger.ParameterChange{NewParameters: next, PreviousParametersDigest: state.Parameters.Digest(), Sequence: state.GovernanceSequence}
+	lastBlockID, err := typedLastBlockID(state, form.LastBlockID)
+	if err != nil {
+		return voteDraft{}, err
+	}
+	change := ledger.ParameterChange{NewParameters: next, PreviousParametersDigest: state.Parameters.Digest(), Sequence: state.GovernanceSequence,
+		LastBlockID: lastBlockID}
 	certificate, _ := json.Marshal(change)
 	return voteDraft{Action: "/admin/parameter", Facts: parameterFacts(state.Parameters, change), Certificate: string(certificate)}, nil
 }
@@ -137,7 +143,36 @@ func parameterFacts(current ledger.LedgerParameters, change ledger.ParameterChan
 		fmt.Sprintf("largest payment: %s → %s", ledger.FormatAmount(current.MaxPaymentAmount), ledger.FormatAmount(next.MaxPaymentAmount)),
 		fmt.Sprintf("largest balance: %s → %s", ledger.FormatAmount(current.MaxAccountBalance), ledger.FormatAmount(next.MaxAccountBalance)),
 		fmt.Sprintf("governance sequence: %d", change.Sequence),
+		lastBlockFact(change.LastBlockID),
 	}
+}
+
+// lastVoteBlockID is the last block a vote drafted on state names (ledger.ParameterChange.LastBlockID):
+// the change delay past the height in progress, the network's own measure of the time people need to
+// act, about a day at a block a second. An idle chain commits a block about every five minutes, so there
+// the same count of blocks lasts far longer: the draft's facts say the block, not a time.
+func lastVoteBlockID(state ledger.LedgerState) int64 {
+	return state.Height + 1 + state.Parameters.ChangeDelayBlocks
+}
+
+// typedLastBlockID is the last block of a vote drafted on state, as typed in the admin form: blank for
+// lastVoteBlockID's, or a block from the height in progress up. Every validator's vote must name the
+// same block, as it must name the same values: the first to draft reads the block off its draft's
+// facts, and the others type it.
+func typedLastBlockID(state ledger.LedgerState, typed string) (int64, error) {
+	if strings.TrimSpace(typed) == "" {
+		return lastVoteBlockID(state), nil
+	}
+	lastBlockID, err := strconv.ParseInt(strings.TrimSpace(typed), 10, 64)
+	if err != nil || lastBlockID <= state.Height {
+		return 0, fmt.Errorf("invalid last block %q: want a block from %d up, the height in progress", typed, state.Height+1)
+	}
+	return lastBlockID, nil
+}
+
+// lastBlockFact is the fact a vote binds about its last block.
+func lastBlockFact(lastBlockID int64) string {
+	return fmt.Sprintf("valid only in a block up to block %d: after it, these votes are void", lastBlockID)
 }
 
 // nameActionForm is a ⅔ name action as typed in the admin form (spec 7.6). Every field but the name is
@@ -145,6 +180,7 @@ func parameterFacts(current ledger.LedgerParameters, change ledger.ParameterChan
 // for none; Freeze is "", "freeze" or "unfreeze".
 type nameActionForm struct {
 	Name, NewAmount, NewKey, Bank, Freeze string
+	LastBlockID                           string // the last block that may carry the action; blank for the default (typedLastBlockID)
 }
 
 // DraftReassignment builds a vote for a ⅔ name action (spec 4.8): it may set the name's balance, give it
@@ -159,7 +195,12 @@ func (wallet *Wallet) DraftReassignment(checkpoint node.Checkpoint, form nameAct
 	if err != nil {
 		return voteDraft{}, err
 	}
-	action := ledger.Reassignment{Name: name, Freeze: form.Freeze == "freeze", Unfreeze: form.Freeze == "unfreeze", Sequence: state.GovernanceSequence}
+	lastBlockID, err := typedLastBlockID(state, form.LastBlockID)
+	if err != nil {
+		return voteDraft{}, err
+	}
+	action := ledger.Reassignment{Name: name, Freeze: form.Freeze == "freeze", Unfreeze: form.Freeze == "unfreeze", Sequence: state.GovernanceSequence,
+		LastBlockID: lastBlockID}
 	if form.NewAmount != "" {
 		if action.NewAmount, err = parseAmount(form.NewAmount); err != nil {
 			return voteDraft{}, fmt.Errorf("invalid amount %q: %w", form.NewAmount, err)
@@ -230,7 +271,7 @@ func nameActionFacts(action ledger.Reassignment, state ledger.LedgerState) []str
 	if action.Unfreeze {
 		facts = append(facts, "unfreeze the name")
 	}
-	return append(facts, "any pending change is cleared", fmt.Sprintf("governance sequence: %d", action.Sequence))
+	return append(facts, "any pending change is cleared", fmt.Sprintf("governance sequence: %d", action.Sequence), lastBlockFact(action.LastBlockID))
 }
 
 // SignParameters signs a reviewed parameter draft exactly as drafted — see handOver. It first checks the
@@ -244,8 +285,8 @@ func (wallet *Wallet) SignParameters(checkpoint node.Checkpoint, draft string) (
 	}
 	state := checkpoint.State
 	if change.Sequence != state.GovernanceSequence || change.PreviousParametersDigest != state.Parameters.Digest() ||
-		!change.NewParameters.Acceptable(len(checkpoint.Validators)) {
-		return voteDraft{}, false, errors.New("this draft does not amend the parameters in force at the current governance sequence, or the network does not accept its values: draft it again")
+		state.Height+1 > change.LastBlockID || !change.NewParameters.Acceptable(len(checkpoint.Validators)) {
+		return voteDraft{}, false, errors.New("this draft does not amend the parameters in force at the current governance sequence, its last block has passed, or the network does not accept its values: draft it again")
 	}
 	name, err := wallet.registeredName(checkpoint)
 	if err != nil {
@@ -255,7 +296,7 @@ func (wallet *Wallet) SignParameters(checkpoint node.Checkpoint, draft string) (
 	if err != nil {
 		return voteDraft{}, false, err
 	}
-	signed, err := ledger.SignParameterVote(signer, name, change.NewParameters, change.PreviousParametersDigest, change.Sequence)
+	signed, err := ledger.SignParameterVote(signer, name, change)
 	if err != nil {
 		return voteDraft{}, false, err
 	}
@@ -347,13 +388,13 @@ func (wallet *Wallet) SubmitParameters(pasted string) error {
 	for _, signed := range votes {
 		for _, vote := range signed.Votes {
 			if tally.Add(vote.Validator, func(publicKey string) bool {
-				return ledger.VerifyParameterVote(signing.NetworkScheme(), wallet.pinnedNetworkID(), publicKey, change.NewParameters, change.PreviousParametersDigest, change.Sequence, vote)
+				return ledger.VerifyParameterVote(signing.NetworkScheme(), wallet.pinnedNetworkID(), publicKey, change, vote)
 			}) {
 				change.Votes = append(change.Votes, vote)
 			}
 		}
 	}
-	if !change.Valid(signing.NetworkScheme(), wallet.pinnedNetworkID(), validators, checkpoint.State.Parameters, checkpoint.State.GovernanceSequence) {
+	if !change.Valid(signing.NetworkScheme(), wallet.pinnedNetworkID(), validators, checkpoint.State) {
 		return incomplete(tally.Power(), validators.Quorum(), "the parameters or the governance sequence these votes amend have moved since they were signed, or the new values are out of bounds for the current validators")
 	}
 	return wallet.postJSON("/hdls/parameter-vote", change)

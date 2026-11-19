@@ -568,7 +568,7 @@ func TestOneRequestPerNameAndPerNewKeyPerBlock(t *testing.T) {
 // that binds the same key, rather than build a block that would be refused.
 func TestProposeBlockSkipsARequestSharingTheActionsNewKey(t *testing.T) {
 	chain, state := requestFixture()
-	action := votedAction(rekeyedTo("shared-key", Reassignment{Name: "carol"}), "bank-a", "bank-b")
+	action := votedAction(rekeyedTo("shared-key", Reassignment{LastBlockID: testLastBlockID, Name: "carol"}), "bank-a", "bank-b")
 	registration := registrationOf("dave", "alice", "bank-a", "shared-key")
 	block, _ := nextBlock(t, chain, state, BlockContent{Reassignment: action, NameRequests: []NameRequest{registration}})
 	if block.Content.Reassignment == nil || len(block.Content.NameRequests) != 0 {
@@ -672,8 +672,8 @@ func TestNoBlockLeavesTheSetEmpty(t *testing.T) {
 	chain := testChain("bank-a") // bank-a is the one seated name
 	parameters := state.Parameters
 	parameters.TransactionCost = rational("0.2")
-	parameterChange := &ParameterChange{NewParameters: parameters, PreviousParametersDigest: state.Parameters.Digest()}
-	vote, _ := SignParameterVote(testSigner("bank-a"), "bank-a", parameters, state.Parameters.Digest(), 0)
+	parameterChange := &ParameterChange{LastBlockID: testLastBlockID, NewParameters: parameters, PreviousParametersDigest: state.Parameters.Digest()}
+	vote, _ := SignParameterVote(testSigner("bank-a"), "bank-a", ParameterChange{NewParameters: parameters, PreviousParametersDigest: state.Parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
 	parameterChange.Votes = []ParameterVote{vote}
 	selfFreeze := freezeOf("bank-a", requestBlock)
 	block, _ := nextBlock(t, chain, state, BlockContent{ParameterChange: parameterChange, NameRequests: []NameRequest{selfFreeze}})
@@ -681,7 +681,7 @@ func TestNoBlockLeavesTheSetEmpty(t *testing.T) {
 		t.Error("want the last bank's freeze taken out, and the parameter change, added before it, kept")
 	}
 	refuses(t, chain, state, requests(selfFreeze), "rule 24")
-	actionFreeze := votedAction(Reassignment{Name: "bank-a", Freeze: true}, "bank-a")
+	actionFreeze := votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "bank-a", Freeze: true}, "bank-a")
 	if block, _ := nextBlock(t, chain, state, BlockContent{Reassignment: actionFreeze}); block.Content.Reassignment != nil {
 		t.Error("the ⅔ freeze of the last seated bank was carried")
 	}

@@ -76,11 +76,11 @@ func TestBundleCarriesMessagesWithNoNetwork(t *testing.T) {
 	parameters := genesis.Parameters
 	raised := parameters
 	raised.TransactionCost = rational("0.2")
-	parameterChange := ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: parameters.Digest()}
-	nameAction := ledger.Reassignment{Name: "dave", Freeze: true}
+	parameterChange := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: raised, PreviousParametersDigest: parameters.Digest()}
+	nameAction := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "dave", Freeze: true}
 	var nameActionVotes []ledger.ReassignmentVote
 	for _, name := range names[:3] { // 3 of 4: the ⅔ quorum
-		parameterVote, _ := ledger.SignParameterVote(testSigner(name), name, raised, parameters.Digest(), 0)
+		parameterVote, _ := ledger.SignParameterVote(testSigner(name), name, ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
 		parameterChange.Votes = append(parameterChange.Votes, parameterVote)
 		nameActionVote, _ := ledger.SignReassignmentVote(testSigner(name), name, nameAction)
 		nameActionVotes = append(nameActionVotes, nameActionVote)

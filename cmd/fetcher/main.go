@@ -156,9 +156,15 @@ func NewFetcher(publicFolder, recordFolder, lifelongRecordPath string, engineURL
 		recordFolder:       recordFolder,
 		lifelongRecordPath: lifelongRecordPath,
 		// SetURL sends each request to the engine under its own path, and Rewrite drops any
-		// X-Forwarded header a client sent. The engine's status and body come back unchanged.
+		// X-Forwarded header a client sent. The engine's status and body come back unchanged. The
+		// operator port refuses what a web page sends (node.Server.Handler), and a customer's wallet may
+		// be one: the submission is the fetcher's own request there, so it carries no mark of the page.
 		engineProxy: &httputil.ReverseProxy{
-			Rewrite: func(proxyRequest *httputil.ProxyRequest) { proxyRequest.SetURL(engineURL) },
+			Rewrite: func(proxyRequest *httputil.ProxyRequest) {
+				proxyRequest.SetURL(engineURL)
+				proxyRequest.Out.Header.Del("Origin")
+				proxyRequest.Out.Header.Del("Sec-Fetch-Site")
+			},
 		},
 		submissionLimit:     &submissionLimit{perSecond: maxSubmissionsPerSecond, senders: map[netip.Addr]int{}},
 		clientAddressHeader: clientAddressHeader,
@@ -196,10 +202,12 @@ func NewFetcher(publicFolder, recordFolder, lifelongRecordPath string, engineURL
 
 // ServeHTTP answers 404 to a path that is not in its one clean form: one with a "." or ".." segment,
 // raw or escaped as %2e, or a doubled or trailing slash. The router would answer it with a redirect to
-// the clean form; the public face has one spelling per file, and nothing else. Every other request goes
-// to the router.
+// the clean form; the public face has one spelling per file, and nothing else. A request with a query
+// gets 404 too: no route of the public face takes one, and a cache in front keys on it, so every new
+// query would be a new file to fetch from the origin, up to 64 MiB of it, past the cache. Every other
+// request goes to the router.
 func (fetcher *Fetcher) ServeHTTP(responseWriter http.ResponseWriter, request *http.Request) {
-	if request.URL.Path != path.Clean(request.URL.Path) {
+	if request.URL.Path != path.Clean(request.URL.Path) || request.URL.RawQuery != "" || request.URL.ForceQuery {
 		http.NotFound(responseWriter, request)
 		return
 	}

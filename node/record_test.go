@@ -392,7 +392,7 @@ func TestPruningListsTheRecordOnlyWhenTheOldestUnitIsDue(t *testing.T) {
 // genesis on the same snapshot path neither reads the old files nor extends them: it serves none of
 // their entries, and records its own blocks, at the same heights and above, in files of its own.
 func TestRecordFilesAreNamedByNetwork(t *testing.T) {
-	parameterChange := ledger.BlockContent{ParameterChange: &ledger.ParameterChange{NewParameters: ledger.DefaultParameters()}}
+	parameterChange := ledger.BlockContent{ParameterChange: &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters()}}
 	old := newSyntheticRecord(t, 1000).onNetwork([32]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xff})
 	old.commit(1)
 	old.commitBlock(2, parameterChange, 1000)
@@ -488,9 +488,9 @@ func (record *syntheticRecord) signersOf(names ...string) []consensus.Validator 
 func TestLifelongRecordKeepsGovernanceAndEvidence(t *testing.T) {
 	record := newSyntheticRecord(t, 1000)
 	names := validatorNames(4)
-	parameterChange := &ledger.ParameterChange{NewParameters: ledger.DefaultParameters(), Sequence: 3,
+	parameterChange := &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters(), Sequence: 3,
 		Votes: []ledger.ParameterVote{{Validator: names[2], Signature: "two"}, {Validator: names[0], Signature: "zero"}, {Validator: names[1], Signature: "one"}}}
-	reassignment := &ledger.Reassignment{Name: "outsider", Freeze: true, Sequence: 4,
+	reassignment := &ledger.Reassignment{LastBlockID: testLastBlockID, Name: "outsider", Freeze: true, Sequence: 4,
 		Votes: []ledger.ReassignmentVote{{Validator: names[0], Signature: "zero"}, {Validator: names[1], Signature: "one"}, {Validator: names[3], Signature: "three"}}}
 	voteEvidence := []consensus.VoteEvidence{{Name: names[3],
 		First:  consensus.Vote{Height: 2, Type: consensus.Prevote, BlockHash: [32]byte{1}, Validator: names[3], Signature: "first"},
@@ -646,7 +646,7 @@ func TestLifelongRouteWithoutFromServesTheNewest(t *testing.T) {
 		for height := record.node.state.Height + 1; height <= last; height++ {
 			content := ledger.BlockContent{}
 			if height%2 == 0 {
-				content.ParameterChange = &ledger.ParameterChange{NewParameters: ledger.DefaultParameters(), Sequence: height}
+				content.ParameterChange = &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters(), Sequence: height}
 			}
 			record.commitBlock(height, content, 100000)
 		}
@@ -679,7 +679,7 @@ func TestLifelongRouteWithoutFromServesTheNewest(t *testing.T) {
 func TestPartialLastLineIsSkipped(t *testing.T) {
 	record := newSyntheticRecord(t, 1000)
 	governance := func(height int64, signature string) ledger.BlockContent {
-		return ledger.BlockContent{ParameterChange: &ledger.ParameterChange{NewParameters: ledger.DefaultParameters(), Sequence: height,
+		return ledger.BlockContent{ParameterChange: &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters(), Sequence: height,
 			Votes: []ledger.ParameterVote{{Validator: validatorNames(1)[0], Signature: signature}}}}
 	}
 	cutShort := func(partials map[string]string) {
@@ -747,7 +747,7 @@ func TestPartialLastLineIsSkipped(t *testing.T) {
 // and in the next.
 func TestRecordHoldsEachHeightOnce(t *testing.T) {
 	record := newSyntheticRecord(t, 1000)
-	parameterChange := ledger.BlockContent{ParameterChange: &ledger.ParameterChange{NewParameters: ledger.DefaultParameters()}}
+	parameterChange := ledger.BlockContent{ParameterChange: &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters()}}
 	record.commit(1)
 	secondBlockHash := record.commitBlock(2, ledger.BlockContent{}, 1000)
 	record.commitBlock(3, parameterChange, 1000)
@@ -779,7 +779,7 @@ func TestNodeWithoutASnapshotPathRecordsNothing(t *testing.T) {
 	t.Chdir(workingDirectory)
 	record := newSyntheticRecord(t, 1000)
 	record.node.config.SnapshotPath = ""
-	record.commitBlock(1, ledger.BlockContent{ParameterChange: &ledger.ParameterChange{NewParameters: ledger.DefaultParameters()}}, 1000)
+	record.commitBlock(1, ledger.BlockContent{ParameterChange: &ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: ledger.DefaultParameters()}}, 1000)
 	if files, err := os.ReadDir(workingDirectory); err != nil || len(files) != 0 {
 		t.Fatalf("a node without a snapshot path wrote %v (%v)", files, err)
 	}

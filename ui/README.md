@@ -220,8 +220,9 @@ A payment or an account update the signer refuses has still taken its block of t
   the public address its account publishes, all at once, waiting at most 2 seconds; an answer counts
   only if it names the pinned network id. The wallet builds each question from the address's scheme
   and host alone, follows no redirect (a redirect is no answer), and stops asking when the browser
-  leaves the page. So a bank cannot point the question elsewhere: at the wallet's own page, which
-  would ask the banks again, or at a device on your network. The main page is `/` alone, so a bank
+  leaves the page. So a bank cannot redirect the question elsewhere: to the wallet's own page, which
+  would ask the banks again, or to a device on your network. The address it publishes is its own
+  choice, though, and the wallet sends that one GET wherever it says. The main page is `/` alone, so a bank
   that publishes the wallet's own address gets "not found". Then it says one of:
   - **behind**, in red: banks holding more than ⅓ of the power report a block past H + 10, so the
     node may be hiding newer blocks; it lists each bank's newest block and the share of the power
@@ -245,8 +246,9 @@ A payment or an account update the signer refuses has still taken its block of t
   verified state, it reaches the public address of a bank of that state, if the address is
   `https://` and the bank lists TLS keys and is not frozen, only through a server whose
   certificate's key is one of them (`tlspin.go`). It asks no certificate authority then, so the
-  chain's record stands in for one. Where two banks publish one address, the key must be one that
-  each lists. It holds for the wallet's own node and for the other banks' check.
+  chain's record stands in for one. Only an address that one bank alone publishes is pinned: where
+  two banks publish one address, neither's keys count there and the usual check applies, so a bank
+  cannot take another bank's channel with a key of its own. It holds for the wallet's own node and for the other banks' check.
   - Only a bank's record counts, a validator's: any name may list any address, so a name that is not
     a bank could otherwise list a bank's address with a key of its own.
   - The address must match as the bank wrote it on chain, `https://host[:port]`.
@@ -401,7 +403,10 @@ Known behaviour:
   block. Once this wallet's payments, updates and requests name every block up to 32 past
   `height + lookahead`, it refuses to sign: "wait for the chain to advance". From a fresh counter on
   an idle chain, that is after 33 refusals by the node in a row, fewer if earlier payments or
-  requests still name blocks ahead. A restart does not clear it. As the chain advances, the wallet
+  requests still name blocks ahead. A restart does not clear it: the counter is written to
+  `wallet.json.state`, whole or not at all, before a payment is signed, and a payment whose block
+  could not be written is not signed. A state file that is there and does not read stops the wallet
+  at start, with what to do, rather than start the counter afresh. As the chain advances, the wallet
   signs again; any payment or update anyone makes moves it, and an idle chain's heartbeat moves it
   a block about every 5 minutes. Giving the block back on a refusal would break the counter's rule.
 - A request drafted with a lead under about 64 blocks can name a block one of this wallet's payments
@@ -457,7 +462,8 @@ network, so it checks all four banks.
   or a loopback address on the `-listen` port, or, when it listens on every interface, any IP
   address on that port. So it can be reached across the LAN by IP, but not under a host name another
   page controls (DNS rebinding). A form must come from the wallet's own page (its `Origin` or
-  `Referer`), and no other page can frame it.
+  `Referer`), and no other page can frame it. A page shows the text of a `?msg=` or `?err=` only on
+  the wallet's own redirect, so a link from another site cannot write its words into the page.
 - That guard stops another page in the browser, never a program on the network, which sends the
   headers the guard wants. On a loopback IP address the wallet asks for nothing more, so keep it on
   `127.0.0.1`. Listening anywhere else, such as `:8090` in a container, or on a host name, even
@@ -465,6 +471,10 @@ network, so it checks all four banks.
   a file holding a password, and asks for that password, under any user name, in the browser's own
   login box, behind the guard. Over plain http the password crosses the network as it is: never let
   others watch the wallet's traffic.
+- **One review, one payment.** The review page's form carries a number the wallet uses once: a second
+  click of "Sign and send", or the form sent again from the browser's history, signs nothing. When
+  sending fails after the payment was signed, the page names the block it may still clear in: wait
+  for that block before paying again.
 - The "copy my full key" button uses the browser's clipboard, which browsers allow only in a secure
   context. `localhost` and `127.0.0.1`, the default `-listen`, work. A wallet opened by LAN address
   over plain http cannot copy its full key, and a key change needs the new wallet's full key.

@@ -469,8 +469,8 @@ func TestTimingsFollowAVote(t *testing.T) {
 
 	raised := genesis.Parameters
 	raised.StepTimeoutMs, raised.BlockIntervalMs = time.Hour.Milliseconds(), (2 * time.Second).Milliseconds()
-	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", raised, genesis.Parameters.Digest(), 0)
-	if pooled, err := node.addParameterVotes(ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: genesis.Parameters.Digest(), Votes: []ledger.ParameterVote{vote}}); !pooled {
+	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: genesis.Parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
+	if pooled, err := node.addParameterVotes(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: raised, PreviousParametersDigest: genesis.Parameters.Digest(), Votes: []ledger.ParameterVote{vote}}); !pooled {
 		t.Fatalf("premise: the sole validator's change is pooled (%v)", err)
 	}
 	if node.startHeight(); node.state.Parameters.StepTimeoutMs != time.Hour.Milliseconds() {
@@ -487,8 +487,8 @@ func TestTimingsFollowAVote(t *testing.T) {
 
 	lowered := raised
 	lowered.StepTimeoutMs = ledger.AssumedGossipHopMs
-	vote, _ = ledger.SignParameterVote(testSigner("validator"), "validator", lowered, raised.Digest(), 1)
-	if pooled, err := node.addParameterVotes(ledger.ParameterChange{NewParameters: lowered, PreviousParametersDigest: raised.Digest(), Sequence: 1, Votes: []ledger.ParameterVote{vote}}); !pooled {
+	vote, _ = ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: lowered, PreviousParametersDigest: raised.Digest(), Sequence: 1, LastBlockID: testLastBlockID})
+	if pooled, err := node.addParameterVotes(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: lowered, PreviousParametersDigest: raised.Digest(), Sequence: 1, Votes: []ledger.ParameterVote{vote}}); !pooled {
 		t.Fatalf("premise: the second change is pooled (%v)", err)
 	}
 	if node.startHeight(); node.state.Parameters.StepTimeoutMs != ledger.AssumedGossipHopMs {

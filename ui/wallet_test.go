@@ -86,8 +86,8 @@ func TestWalletPaysByName(t *testing.T) {
 
 // The same-block payment guard (lastPaymentBlockID) is persisted, so a wallet restarted within the
 // lookahead window resumes its counter instead of resetting to zero and reissuing a block a still-
-// pending pre-restart payment already named (which the ledger would answer with a balance-destroying
-// overdraw ban). The height stays put here, so blockID is driven purely by the counter.
+// pending pre-restart payment already named (which the ledger would answer by freezing the
+// name). The height stays put here, so blockID is driven purely by the counter.
 func TestPaymentBlockIDGuardSurvivesReload(t *testing.T) {
 	keyfile := filepath.Join(t.TempDir(), "wallet.json")
 	originalWallet, err := LoadOrCreateWallet(keyfile, "testnet", "", 3)
@@ -529,7 +529,9 @@ func nextBlockID(t *testing.T, wallet *Wallet, heightInProgress int64) int64 {
 func page(t *testing.T, wallet *Wallet, path string) string {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	routes(wallet, "127.0.0.1:8090", "").ServeHTTP(recorder, httptest.NewRequest("GET", "http://127.0.0.1:8090"+path, nil))
+	request := httptest.NewRequest("GET", "http://127.0.0.1:8090"+path, nil)
+	request.Header.Set("Referer", "http://127.0.0.1:8090/") // as the browser sends it, following the wallet's own redirect
+	routes(wallet, "127.0.0.1:8090", "").ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("GET %s: status %d", path, recorder.Code)
 	}
@@ -537,12 +539,26 @@ func page(t *testing.T, wallet *Wallet, path string) string {
 }
 
 // submitForm posts form to the wallet's path as the operator's browser does.
+// A payment's confirm or save step sent with no review number first asks for the review, as the
+// operator does, and carries the number its page shows.
 func submitForm(wallet *Wallet, path string, form url.Values) *httptest.ResponseRecorder {
+	return submitFormTo(routes(wallet, "127.0.0.1:8090", ""), path, form)
+}
+
+// submitFormTo is submitForm to one handler, which keeps the review it showed last.
+func submitFormTo(walletRoutes http.Handler, path string, form url.Values) *httptest.ResponseRecorder {
+	if step := form.Get("step"); path == "/send" && (step == "confirm" || step == "save") && !form.Has("review") {
+		review := submitFormTo(walletRoutes, path, url.Values{"to": form["to"], "amount": form["amount"]})
+		if _, number, shown := strings.Cut(review.Body.String(), `name="review" value="`); shown {
+			number, _, _ = strings.Cut(number, `"`)
+			form = url.Values{"step": form["step"], "to": form["to"], "amount": form["amount"], "review": {number}}
+		}
+	}
 	request := httptest.NewRequest("POST", "http://127.0.0.1:8090"+path, strings.NewReader(form.Encode()))
 	request.Header.Set("Origin", "http://127.0.0.1:8090")
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-	routes(wallet, "127.0.0.1:8090", "").ServeHTTP(recorder, request)
+	walletRoutes.ServeHTTP(recorder, request)
 	return recorder
 }
 
@@ -1111,8 +1127,12 @@ func TestPagesReadTheCheckpointOnce(t *testing.T) {
 			signs("/admin/parameter", url.Values{"step": {"sign"}, "draft": {parameterChange.Certificate}})
 		},
 	} {
-		if count := reads(action); count != 1 {
-			t.Errorf("%s read the checkpoint %d times, want once", name, count)
+		want := 1
+		if strings.HasPrefix(name, "a payment") && name != "a payment review" {
+			want = 2 // submitForm asks for the review first, as the operator does: a read for each page
+		}
+		if count := reads(action); count != want {
+			t.Errorf("%s read the checkpoint %d times, want %d", name, count, want)
 		}
 	}
 }

@@ -521,8 +521,8 @@ func (node *Node) publishView() {
 // now leave no name seated (R9) does. Then, payments first and requests after, each in arrival order, a
 // payment or fee goes when the payer's pending outgoing would pass its balance: the new state can
 // shrink a balance under what the pools promise, and a pending overdraw left in the pool would make
-// this node propose a block that bans, and destroys, the payer (see admitPayment and
-// ledger.ProcessPayments). Certificates that no longer apply go too, and so do pending proofs that no
+// this node propose a block that freezes the payer (see admitPayment and
+// ledger.OverdrawingPayers). Certificates that no longer apply go too, and so do pending proofs that no
 // block can carry any more (prunePendingProofs).
 func (node *Node) reconcilePools(previousAccounts []ledger.Account) {
 	view := node.view.Load()

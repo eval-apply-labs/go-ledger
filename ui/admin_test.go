@@ -254,11 +254,11 @@ func TestReassignmentVotesAreCollectedOffNode(t *testing.T) {
 	var signed ledger.Reassignment
 	if err := json.Unmarshal([]byte(ownVote), &signed); err != nil || len(signed.Votes) != 1 || signed.Votes[0].Validator != nameOf(walletSigner(t, wallet)) ||
 		!ledger.VerifyReassignmentVote(signing.NetworkScheme(), testNetworkID, wallet.PublicKey(),
-			ledger.Reassignment{Name: "target", PreviousAmount: big.NewRat(100, 1), NewAmount: new(big.Rat), Sequence: governanceSequence}, signed.Votes[0]) {
+			ledger.Reassignment{LastBlockID: lastVoteBlockID(verified(t, wallet).State), Name: "target", PreviousAmount: big.NewRat(100, 1), NewAmount: new(big.Rat), Sequence: governanceSequence}, signed.Votes[0]) {
 		t.Fatalf("the signed vote %s is not this wallet's vote, under its name, for the drafted values (%v)", ownVote, err)
 	}
 	voteBy := func(signer signing.Signer, newAmount *big.Rat) string {
-		action := ledger.Reassignment{Name: signed.Name, PreviousAmount: signed.PreviousAmount, NewAmount: newAmount, Sequence: signed.Sequence}
+		action := ledger.Reassignment{LastBlockID: signed.LastBlockID, Name: signed.Name, PreviousAmount: signed.PreviousAmount, NewAmount: newAmount, Sequence: signed.Sequence}
 		vote, _ := ledger.SignReassignmentVote(signer, nameOf(signer), action)
 		action.Votes = []ledger.ReassignmentVote{vote}
 		text, _ := json.Marshal(action)
@@ -311,7 +311,7 @@ func TestParameterVotesAreCollectedOffNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	voteBy := func(signer signing.Signer) string {
-		vote, _ := ledger.SignParameterVote(signer, nameOf(signer), signed.NewParameters, signed.PreviousParametersDigest, signed.Sequence)
+		vote, _ := ledger.SignParameterVote(signer, nameOf(signer), signed)
 		change := signed
 		change.Votes = []ledger.ParameterVote{vote}
 		text, _ := json.Marshal(change)
@@ -327,7 +327,7 @@ func TestParameterVotesAreCollectedOffNode(t *testing.T) {
 	var certificate ledger.ParameterChange
 	_ = json.Unmarshal(posts[0].body, &certificate)
 	if certificate.NewParameters.TransactionCost.Cmp(big.NewRat(1, 5)) != 0 ||
-		!certificate.Valid(signing.NetworkScheme(), testNetworkID, consensus.NewValidatorSet(signedCheckpoint(testNode.validators, nil).Validators), governanceParameters, governanceSequence) {
+		!certificate.Valid(signing.NetworkScheme(), testNetworkID, consensus.NewValidatorSet(signedCheckpoint(testNode.validators, nil).Validators), ledger.LedgerState{Parameters: governanceParameters, GovernanceSequence: governanceSequence}) {
 		t.Errorf("the submitted certificate is not a valid vote for cost 0.2")
 	}
 }
@@ -342,8 +342,8 @@ func TestParameterVotesForAMovedSequenceNameTheirCause(t *testing.T) {
 
 	newParameters := governanceParameters
 	newParameters.TransactionCost = big.NewRat(1, 5)
-	stale := ledger.ParameterChange{NewParameters: newParameters, PreviousParametersDigest: governanceParameters.Digest(), Sequence: governanceSequence - 1}
-	vote, err := ledger.SignParameterVote(signer, nameOf(signer), stale.NewParameters, stale.PreviousParametersDigest, stale.Sequence)
+	stale := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: newParameters, PreviousParametersDigest: governanceParameters.Digest(), Sequence: governanceSequence - 1}
+	vote, err := ledger.SignParameterVote(signer, nameOf(signer), stale)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +652,7 @@ func TestNameActionWithoutAmountsIsSignedAndSubmitted(t *testing.T) {
 	if err != nil || submitted {
 		t.Fatalf("sign: submitted %v, err %v", submitted, err)
 	}
-	action := ledger.Reassignment{Name: "thief", Bank: ledger.ClearField, Freeze: true, Sequence: governanceSequence}
+	action := ledger.Reassignment{LastBlockID: lastVoteBlockID(verified(t, wallet).State), Name: "thief", Bank: ledger.ClearField, Freeze: true, Sequence: governanceSequence}
 	texts := ownVote.Certificate
 	for _, validator := range []signing.Signer{secondValidator, thirdValidator} {
 		vote, _ := ledger.SignReassignmentVote(validator, nameOf(validator), action)

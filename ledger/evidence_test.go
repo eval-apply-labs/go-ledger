@@ -97,7 +97,7 @@ func TestDoubleSignFreezesTheNameAndKeepsTheBalance(t *testing.T) {
 // double-sign under its old key is moot, as vote evidence and as proposal evidence.
 func TestEvidenceUnderAReplacedKeyIsMoot(t *testing.T) {
 	chain, previousState := evidenceFixture()
-	_, rekeyed := nextBlock(t, chain, previousState, BlockContent{Reassignment: votedAction(rekeyedTo("v3-new", Reassignment{Name: "v3"}), "v0", "v1", "v2")})
+	_, rekeyed := nextBlock(t, chain, previousState, BlockContent{Reassignment: votedAction(rekeyedTo("v3-new", Reassignment{LastBlockID: testLastBlockID, Name: "v3"}), "v0", "v1", "v2")})
 	if accountOf(t, rekeyed, "v3").PublicKey != testSigner("v3-new").PublicKeyBase64() {
 		t.Fatal("premise: the ⅔ re-keyed v3")
 	}
@@ -253,7 +253,7 @@ func TestEvidenceIsOnePerNameNoneForTheActionAndEightPerBlock(t *testing.T) {
 	}
 	refuses(t, chain, previousState, both, "rule 8")
 
-	action := votedAction(Reassignment{Name: "v3", PreviousAmount: rational("100"), NewAmount: rational("90")}, "v0", "v1", "v2")
+	action := votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "v3", PreviousAmount: rational("100"), NewAmount: rational("90")}, "v0", "v1", "v2")
 	withAction := BlockContent{VoteEvidence: []consensus.VoteEvidence{doubleSign("v3", "v3", 3)}, Reassignment: action}
 	if block := ProposeBlock(chain, previousState, zeroHash, zeroHash, withAction); block.Content.Reassignment == nil || len(block.Content.VoteEvidence) != 0 {
 		t.Fatal("ProposeBlock should carry the ⅔ action and leave out the evidence against its name")

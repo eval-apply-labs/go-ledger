@@ -101,7 +101,7 @@ func TestFramesFileListsEachFrameTheNodeSawStart(t *testing.T) {
 	defer restarted.Stop()
 	wantFrames(restarted, seatsTheShop)
 	payAndCommit(restarted, "10")
-	rekey := ledger.Reassignment{Name: "shop", NewKey: testSigner("shop-new-key").PublicKeyBase64(), Sequence: restarted.state.GovernanceSequence}
+	rekey := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "shop", NewKey: testSigner("shop-new-key").PublicKeyBase64(), Sequence: restarted.state.GovernanceSequence}
 	rekey, _ = ledger.SignReassignmentNewKey(testSigner("shop-new-key"), rekey)
 	vote, _ := ledger.SignReassignmentVote(testSigner("founder"), "founder", rekey)
 	rekey.Votes = []ledger.ReassignmentVote{vote}

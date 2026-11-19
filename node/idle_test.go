@@ -220,12 +220,12 @@ func TestPaymentWakesAnIdleChain(t *testing.T) {
 			current := node.Snapshot().Parameters
 			raised := current
 			raised.TransactionCost = rational("0.2")
-			vote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", raised, current.Digest(), 0)
-			node.AdmitParameterCertificate(ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: current.Digest(), Votes: []ledger.ParameterVote{vote}})
+			vote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: current.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
+			node.AdmitParameterCertificate(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: raised, PreviousParametersDigest: current.Digest(), Votes: []ledger.ParameterVote{vote}})
 			return func() bool { return node.Snapshot().Parameters.TransactionCost.Cmp(rational("0.2")) == 0 }
 		},
 		"a name action": func(t *testing.T, node *Node) func() bool {
-			action := ledger.Reassignment{Name: "alice", Freeze: true}
+			action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "alice", Freeze: true}
 			vote, _ := ledger.SignReassignmentVote(testSigner("bank-a"), "bank-a", action)
 			action.Votes = []ledger.ReassignmentVote{vote}
 			node.AdmitReassignmentCertificate(action)
@@ -248,15 +248,15 @@ func TestReplacingCertificateWakesAnIdleNode(t *testing.T) {
 		"a parameter change": func(node *Node) {
 			raised := node.state.Parameters
 			raised.TransactionCost = rational("0.2")
-			change := ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: node.state.Parameters.Digest()}
+			change := ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: raised, PreviousParametersDigest: node.state.Parameters.Digest()}
 			voteless := change
 			node.parameterCertificatePool[parameterChangeKey(change)] = &voteless
-			vote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", raised, change.PreviousParametersDigest, 0)
+			vote, _ := ledger.SignParameterVote(testSigner("bank-a"), "bank-a", ledger.ParameterChange{NewParameters: raised, PreviousParametersDigest: change.PreviousParametersDigest, Sequence: 0, LastBlockID: testLastBlockID})
 			change.Votes = []ledger.ParameterVote{vote}
 			node.handle(event{kind: eventParameterCertificate, parameterChange: &change, admit: make(chan admission, 1)})
 		},
 		"a name action": func(node *Node) {
-			action := ledger.Reassignment{Name: "alice", Freeze: true}
+			action := ledger.Reassignment{LastBlockID: testLastBlockID, Name: "alice", Freeze: true}
 			voteless := action
 			node.reassignmentCertificatePool[reassignmentKey(action)] = &voteless
 			vote, _ := ledger.SignReassignmentVote(testSigner("bank-a"), "bank-a", action)

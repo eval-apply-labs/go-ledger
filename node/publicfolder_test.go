@@ -81,8 +81,8 @@ func TestPublicFolderHoldsThePublicBundle(t *testing.T) {
 	parameters := node.Snapshot().Parameters
 	proposed := parameters
 	proposed.TransactionCost = rational("0.5")
-	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", proposed, parameters.Digest(), 0)
-	if _, err := node.AdmitParameterCertificate(ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: parameters.Digest(),
+	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
+	if _, err := node.AdmitParameterCertificate(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: parameters.Digest(),
 		Votes: []ledger.ParameterVote{vote}}); err != nil {
 		t.Fatalf("premise: the certificate is pooled: %v", err)
 	}
@@ -132,8 +132,8 @@ func TestPublicFolderHoldsTheRouteAnswers(t *testing.T) {
 	parameters := node.Snapshot().Parameters
 	proposed := parameters
 	proposed.TransactionCost = rational("0.5")
-	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", proposed, parameters.Digest(), 0)
-	if _, err := node.AdmitParameterCertificate(ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: parameters.Digest(),
+	vote, _ := ledger.SignParameterVote(testSigner("validator"), "validator", ledger.ParameterChange{NewParameters: proposed, PreviousParametersDigest: parameters.Digest(), Sequence: 0, LastBlockID: testLastBlockID})
+	if _, err := node.AdmitParameterCertificate(ledger.ParameterChange{LastBlockID: testLastBlockID, NewParameters: proposed, PreviousParametersDigest: parameters.Digest(),
 		Votes: []ledger.ParameterVote{vote}}); err != nil {
 		t.Fatalf("premise: the certificate is pooled: %v", err)
 	}

@@ -89,8 +89,8 @@ func currentReassignmentVoters(reassignment ledger.Reassignment, validators *con
 
 // pruneReassignments drops the actions that can no longer enact: those that no longer fit the state,
 // a governance action having moved the sequence on, the balance having moved, the new key or the bank
-// having been taken or frozen, or the name's frozen mark having changed, and those that would now
-// leave no name seated (R9).
+// having been taken or frozen, or the name's frozen mark having changed, those whose last block has
+// passed, and those that would now leave no name seated (R9).
 func (node *Node) pruneReassignments() {
 	for key, reassignment := range node.reassignmentCertificatePool {
 		if node.reassignmentFits(*reassignment) != nil {

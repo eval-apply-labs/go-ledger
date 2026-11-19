@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/eval-apply-labs/go-ledger/ledger"
+	"github.com/eval-apply-labs/go-ledger/node"
 )
 
 // A bank may list its web server's TLS keys on chain (spec §3.3): the SHA-256 of each key's
@@ -24,8 +25,12 @@ import (
 //
 // Only a bank's record counts: a validator of that state. Any name may publish any address, and nothing
 // checks that it controls it (spec §3.1), so a name that is not a bank could otherwise list a bank's
-// address with a key of its own, and take the bank's channel or break it. Where two banks publish one
-// address, the server's key must be one that each of them lists.
+// address with a key of its own, and take the bank's channel or break it. And only an address that one
+// bank alone publishes is pinned. A bank can publish another bank's address as its own, with a key of
+// its own: were that key pinned, alone or with the other bank's, it would take the other bank's
+// channel, with a certificate no authority signed, or shut every wallet out of it. So where two banks
+// publish one address, neither's keys count there, and the normal check applies: the second bank can
+// take the pin away, which leaves the channel as it is without one, and nothing more.
 //
 // Before the wallet holds a verified state (at first contact, after each start) there is nothing to
 // pin, and the normal check applies. That is enough: the state itself is believed only when the pinned
@@ -33,8 +38,8 @@ import (
 
 // tlsPinningTransport is the transport of the wallet's HTTP clients, to its node (wallet.go) and to the
 // other banks (banks.go); node.NewHTTPClient still gives each client its timeout and refuses redirects.
-// It sends a request through http.DefaultTransport, as a client with no transport of its own does,
-// unless a bank's TLS keys pin the request's address: then through a transport of its own for that
+// It sends a request through node.UncompressedTransport, as a client with no transport of its own
+// does, unless a bank's TLS keys pin the request's address: then through a transport of its own for that
 // address and those banks' keys, which takes no certificate authority's word and checks the server's
 // key (checkBankWebServer). Each pin has its own transport, so a connection opened under no pin, at
 // first contact, or under keys the banks have since changed, is never reused under another. There is
@@ -52,7 +57,7 @@ func (pinning *tlsPinningTransport) RoundTrip(request *http.Request) (*http.Resp
 	address := request.URL.Scheme + "://" + request.URL.Host
 	banks := pinning.wallet.banksWithTLSKeysAt(address)
 	if request.URL.Scheme != "https" || len(banks) == 0 {
-		return http.DefaultTransport.RoundTrip(request)
+		return node.UncompressedTransport.RoundTrip(request)
 	}
 	pin := address
 	for _, bank := range banks {
@@ -61,7 +66,7 @@ func (pinning *tlsPinningTransport) RoundTrip(request *http.Request) (*http.Resp
 	pinning.mutex.Lock()
 	transport := pinning.transports[pin]
 	if transport == nil {
-		transport = http.DefaultTransport.(*http.Transport).Clone()
+		transport = node.UncompressedTransport.Clone()
 		transport.TLSClientConfig = &tls.Config{
 			InsecureSkipVerify: true, // no certificate authority: the check is checkBankWebServer's, on every connection
 			VerifyConnection:   func(state tls.ConnectionState) error { return checkBankWebServer(address, banks, state) },
@@ -76,8 +81,9 @@ func (pinning *tlsPinningTransport) RoundTrip(request *http.Request) (*http.Resp
 }
 
 // banksWithTLSKeysAt is the accounts of the banks that pin address, a request's scheme://host[:port]:
-// the validators of the newest state the wallet verified whose names are not frozen, whose public
-// address is address, and which list TLS keys. It is none before the wallet verified a state.
+// the one validator of the newest state the wallet verified whose name is not frozen and whose public
+// address is address, if it lists TLS keys. It is none when two such validators publish the address,
+// whether or not they list keys (see above), and none before the wallet verified a state.
 func (wallet *Wallet) banksWithTLSKeysAt(address string) []ledger.Account {
 	wallet.mutex.Lock()
 	defer wallet.mutex.Unlock()
@@ -87,9 +93,12 @@ func (wallet *Wallet) banksWithTLSKeysAt(address string) []ledger.Account {
 	var banks []ledger.Account
 	for _, validator := range wallet.newestCheckpoint.Validators {
 		account, _ := ledger.FindAccount(wallet.newestCheckpoint.State.Accounts, validator.Name)
-		if account.PublicAddress == address && len(account.TLSKeys) > 0 && !account.Frozen {
+		if account.PublicAddress == address && !account.Frozen {
 			banks = append(banks, account)
 		}
+	}
+	if len(banks) != 1 || len(banks[0].TLSKeys) == 0 {
+		return nil
 	}
 	return banks
 }

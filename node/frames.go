@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -201,7 +200,7 @@ func fetchLines[Value any](client *http.Client, url string) []Value {
 		return nil
 	}
 	var values []Value
-	decoder := json.NewDecoder(io.LimitReader(response.Body, MaxCheckpointBytes))
+	decoder := json.NewDecoder(BoundedJSON(response.Body, MaxCheckpointBytes))
 	for {
 		var value Value
 		if decoder.Decode(&value) != nil {

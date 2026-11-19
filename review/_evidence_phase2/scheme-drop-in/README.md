@@ -17,9 +17,8 @@ their place, and runs gofmt, vet, build and the tests of both modules. Nothing e
   with the parameter set changed.
 - `bigsignature.go`: a stand-in for a scheme with SLH-DSA-sized signatures: ML-DSA-65 with each
   signature padded to 20000 bytes. For the proof only.
-- `ed25519.log`, `mldsa87.log`, `bigsignature.log`: the runs on this branch after the follow-ups
-  of the independent review of the owner's decisions (2026-11-01): the plain address form, no
-  redirect followed, the exact weak-key claims. Every package of both modules passes.
+- `ed25519.log`, `mldsa87.log`, `bigsignature.log`: the runs on the branch `fable-review` at `d4fcb39`,
+  after the fixes of the review of 2026-11-18. Every package of both modules passes.
 
 To run them, from inside the repository, each into an empty folder of its own:
 

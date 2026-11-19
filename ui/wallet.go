@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"math/big"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -121,6 +123,10 @@ func loadWallet(keyfile, networkName, nodeURL string, lookahead int64, settings 
 		return nil, err
 	}
 	statePath := keyfile + ".state"
+	saved, err := readWalletState(statePath, networkName)
+	if err != nil {
+		return nil, err
+	}
 	pinPath := keyfile + ".trust"
 	networkID, pinned, err := loadPin(pinPath, networkName)
 	if err != nil {
@@ -136,7 +142,7 @@ func loadWallet(keyfile, networkName, nodeURL string, lookahead int64, settings 
 		signerSettings: settings,
 		signerSecret:   signerSecret,
 		statePath:      statePath,
-		saved:          readWalletState(statePath, networkName), // resume the counter, the last name and the newest height
+		saved:          saved, // resume the counter, the last name and the newest height
 		pinPath:        pinPath,
 		networkID:      networkID,
 		pinned:         pinned,
@@ -152,7 +158,7 @@ type walletState struct {
 	NetworkName string `json:"networkName"`
 
 	// LastPaymentBlockID enforces strictly increasing BlockIDs across this wallet's payments (and its
-	// account updates: a block carries one update per account). The ledger destroys the balance of a
+	// account updates: a block carries one update per account). The ledger freezes a
 	// payer whose payments in ONE block together overdraw, so the wallet must never put two signed
 	// payments into the world naming the same block: a dishonest intake node could hoard the pair and
 	// later propose both. Never signing two same-block payments closes that at the source, whatever any
@@ -181,24 +187,62 @@ type walletState struct {
 	FreezeBlockID int64  `json:"freezeBlockID,omitempty"`
 }
 
-func readWalletState(path, networkName string) walletState {
+// readWalletState reads <keyfile>.state. Without the file the wallet starts afresh, and so it does on
+// a file of another network, or of an earlier network, which names none. A file that is there and
+// cannot be read is an error, never a fresh start: it holds the block of the wallet's last payment, and
+// a wallet that forgot it could sign a second payment for that block (see nextPaymentBlockID).
+func readWalletState(path, networkName string) (walletState, error) {
 	fresh := walletState{NetworkName: networkName}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		return fresh
+	if errors.Is(err, os.ErrNotExist) {
+		return fresh, nil
 	}
 	var savedState walletState
-	if json.Unmarshal(data, &savedState) != nil || savedState.NetworkName != networkName {
-		return fresh // unreadable, or another network's, or an earlier network's, which names none
+	if err == nil {
+		err = json.Unmarshal(data, &savedState)
 	}
-	return savedState
+	if err != nil {
+		return walletState{}, fmt.Errorf("the wallet's state file %s cannot be read (%v): it holds the block of this wallet's last payment, "+
+			"so the wallet does not start without it. Restore it, or, once every payment this wallet signed has landed or lapsed, delete it", path, err)
+	}
+	if savedState.NetworkName != networkName {
+		return fresh, nil // another network's, or an earlier network's, which names none
+	}
+	return savedState, nil
 }
 
-// saveState writes saved to <keyfile>.state. The caller holds the mutex. It is best-effort: a lost
-// write only re-risks the narrow restart window, or forgets a height or a name until the next read.
-func (wallet *Wallet) saveState() {
-	data, _ := json.Marshal(wallet.saved)
-	_ = os.WriteFile(wallet.statePath, data, 0o600)
+// saveState writes saved to <keyfile>.state, whole or not at all: to a temporary file beside it, synced
+// and then renamed into place, so a crash or a full disk leaves the last state, never a part of one.
+// The caller holds the mutex. Only the payment counter's write must succeed (nextPaymentBlockID); a
+// lost write of the rest forgets a height or a name until the next read, and is logged.
+func (wallet *Wallet) saveState() error {
+	data, err := json.Marshal(wallet.saved)
+	if err != nil {
+		return err
+	}
+	temporaryFile, err := os.CreateTemp(filepath.Dir(wallet.statePath), filepath.Base(wallet.statePath)+".tmp*") // created 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporaryFile.Name()) // nothing left to remove once renamed
+	_, err = temporaryFile.Write(data)
+	if err == nil {
+		err = temporaryFile.Sync()
+	}
+	if closeErr := temporaryFile.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(temporaryFile.Name(), wallet.statePath)
+	}
+	return err
+}
+
+// saveStateOrLog is saveState for what the wallet can afford to forget: it logs a write that failed.
+func (wallet *Wallet) saveStateOrLog() {
+	if err := wallet.saveState(); err != nil {
+		log.Printf("the wallet's state file %s could not be written: %v", wallet.statePath, err)
+	}
 }
 
 // PublicKey is the wallet's key (base64), the current key of the name it holds, if any.
@@ -384,7 +428,12 @@ func (wallet *Wallet) nextPaymentBlockID(heightInProgress int64) (int64, error) 
 		return 0, fmt.Errorf("this wallet's payments, updates and requests already name the blocks up to %d, as far past the height in progress %d as a payment may go: wait for the chain to advance", blockID-1, heightInProgress)
 	}
 	wallet.saved.LastPaymentBlockID = blockID
-	wallet.saveState() // persist before the payment goes out, so a restart resumes here
+	// On disk before the payment is signed, so a restart resumes here. A payment whose block is not on
+	// disk is not signed: after a restart the wallet would name that block again, and two payments for
+	// one block can together overdraw the name, which freezes it (ledger.OverdrawingPayers).
+	if err := wallet.saveState(); err != nil {
+		return 0, fmt.Errorf("the wallet's state file %s could not be written (%v), so nothing was signed: the wallet must record a payment's block before it signs it", wallet.statePath, err)
+	}
 	return blockID, nil
 }
 
@@ -395,7 +444,7 @@ func (wallet *Wallet) keepRequestBlock(blockID int64) {
 	defer wallet.mutex.Unlock()
 	if !slices.Contains(wallet.saved.RequestBlockIDs, blockID) {
 		wallet.saved.RequestBlockIDs = append(wallet.saved.RequestBlockIDs, blockID)
-		wallet.saveState()
+		wallet.saveStateOrLog()
 	}
 }
 
@@ -524,7 +573,9 @@ func (wallet *Wallet) Send(recipient, amount string) (ledger.Receipt, bool, erro
 	body, _ := json.Marshal(payment)
 	response, err := wallet.client.Post(wallet.nodeURL+"/hdls/pay", "application/json", bytes.NewReader(body))
 	if err != nil {
-		return ledger.Receipt{}, false, err
+		// The node may hold the payment though its answer was lost: a second one now could pay twice.
+		return ledger.Receipt{}, false, fmt.Errorf("the payment was signed for block %d, but sending it to the node failed (%v): it may have arrived, and then it clears in that block. "+
+			"Check your balance once block %d has passed before you pay again", payment.BlockID, err, payment.BlockID)
 	}
 	defer response.Body.Close()
 	if response.StatusCode >= 300 {
@@ -669,7 +720,7 @@ func (wallet *Wallet) Freeze() (ledger.NameRequest, error) {
 	wallet.mutex.Lock()
 	defer wallet.mutex.Unlock()
 	wallet.saved.FreezeName, wallet.saved.FreezeBlockID = name, blockID
-	wallet.saveState()
+	wallet.saveStateOrLog()
 	return freeze, nil
 }
 
@@ -694,7 +745,7 @@ func (wallet *Wallet) freezeStatus(state *ledger.LedgerState) string {
 	if state != nil {
 		if account, _ := ledger.FindAccount(state.Accounts, name); account.Frozen {
 			wallet.saved.FreezeName, wallet.saved.FreezeBlockID = "", 0
-			wallet.saveState()
+			wallet.saveStateOrLog()
 			return ""
 		}
 		if state.Height >= blockID {

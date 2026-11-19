@@ -34,7 +34,8 @@ func tlsBankNode(t *testing.T) (address, serverKey string) {
 // refused with a message that names the bank. The normal check, which refuses the test server's
 // certificate, applies otherwise: before the wallet verified a state, for a bank that lists no TLS
 // keys, for a bank whose name is frozen, and for keys that a name that is not a bank lists at the
-// bank's address. Where two banks publish one address, the key must be one that each of them lists.
+// bank's address. Where two banks publish one address, neither's keys pin it, whatever each lists: a
+// bank cannot take another bank's channel with a key of its own, nor shut the wallets out of it.
 func TestWalletPinsABanksWebServerByTheChain(t *testing.T) {
 	address, serverKey := tlsBankNode(t)
 	otherKey := strings.Repeat("0123456789abcdef", 4)
@@ -59,11 +60,14 @@ func TestWalletPinsABanksWebServerByTheChain(t *testing.T) {
 		{"two banks publish the address, each lists its key", func(bank, thirdBank, _ *ledger.Account) {
 			bank.TLSKeys = []string{serverKey}
 			thirdBank.PublicAddress, thirdBank.TLSKeys = address, []string{otherKey, serverKey}
-		}, false, "", "100%"},
-		{"two banks publish the address, one lists its key", func(bank, thirdBank, _ *ledger.Account) {
-			bank.TLSKeys = []string{otherKey}
+		}, false, normalCheck, "33%"},
+		{"another bank publishes the address with the server's key, and the bank lists none", func(_, thirdBank, _ *ledger.Account) {
 			thirdBank.PublicAddress, thirdBank.TLSKeys = address, []string{serverKey}
-		}, false, notOnChain, "33%"},
+		}, false, normalCheck, "33%"},
+		{"another bank publishes the address with another key, and the bank lists the server's", func(bank, thirdBank, _ *ledger.Account) {
+			bank.TLSKeys = []string{serverKey}
+			thirdBank.PublicAddress, thirdBank.TLSKeys = address, []string{otherKey}
+		}, false, normalCheck, "33%"},
 		{"its key on chain, before the wallet verified a state", func(bank, _, _ *ledger.Account) { bank.TLSKeys = []string{serverKey} }, true, normalCheck, ""},
 	} {
 		wallet, testNode := threeBanks(t, address, "")

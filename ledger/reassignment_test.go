@@ -11,7 +11,7 @@ import (
 // reassignmentBy is a ⅔ action setting the balance of the account `name` from previousAmount to
 // newAmount at the governance sequence, with a vote from each of the test validators `voters`.
 func reassignmentBy(name, previousAmount, newAmount string, sequence int64, voters ...string) *Reassignment {
-	return votedAction(Reassignment{Name: name, PreviousAmount: rational(previousAmount), NewAmount: rational(newAmount), Sequence: sequence}, voters...)
+	return votedAction(Reassignment{LastBlockID: testLastBlockID, Name: name, PreviousAmount: rational(previousAmount), NewAmount: rational(newAmount), Sequence: sequence}, voters...)
 }
 
 // votedAction is action with a vote from each of the test validators `voters`.
@@ -74,7 +74,7 @@ func TestReassignmentRequiresTwoThirds(t *testing.T) {
 
 	// A vote counts only under the key the set holds for its name: v2's name on a vote v0's key signed
 	// does not complete the quorum.
-	misattributed, _ := SignReassignmentVote(testSigner("v0"), "v2", Reassignment{Name: "coop", PreviousAmount: rational("10"), NewAmount: rational("250")})
+	misattributed, _ := SignReassignmentVote(testSigner("v0"), "v2", Reassignment{LastBlockID: testLastBlockID, Name: "coop", PreviousAmount: rational("10"), NewAmount: rational("250")})
 	forged := reassignmentBy("coop", "10", "250", 0, "v0", "v1")
 	forged.Votes = append(forged.Votes, misattributed)
 	if forged.Valid(signing.NetworkScheme(), testNetwork, validators, previousState) {
@@ -105,7 +105,7 @@ func TestReassignmentRequiresTwoThirds(t *testing.T) {
 // nothing, and it can neither freeze nor unfreeze a name that does not exist.
 func TestNameActionCreatesANewName(t *testing.T) {
 	chain, state := requestFixture()
-	creation := rekeyedTo("newcomer-key", Reassignment{Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50"), Bank: "bank-a"})
+	creation := rekeyedTo("newcomer-key", Reassignment{LastBlockID: testLastBlockID, Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50"), Bank: "bank-a"})
 	_, next := nextBlock(t, chain, state, BlockContent{Reassignment: votedAction(creation, "bank-a", "bank-b")})
 	newcomer := accountOf(t, next, "newcomer")
 	if newcomer.PublicKey != testSigner("newcomer-key").PublicKeyBase64() || newcomer.Amount.Cmp(rational("50")) != 0 || newcomer.Bank != "bank-a" || !next.NamesAscending() {
@@ -114,10 +114,10 @@ func TestNameActionCreatesANewName(t *testing.T) {
 	wrongProof := creation
 	wrongProof.NewKeySignature = rekeyedTo("mallory", creation).NewKeySignature
 	for name, action := range map[string]Reassignment{
-		"without a key":            {Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")},
-		"without a balance":        rekeyedTo("newcomer-key", Reassignment{Name: "newcomer"}),
-		"frozen at birth":          rekeyedTo("newcomer-key", Reassignment{Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50"), Freeze: true}),
-		"under a name in capitals": rekeyedTo("newcomer-key", Reassignment{Name: "Newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")}),
+		"without a key":            {LastBlockID: testLastBlockID, Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")},
+		"without a balance":        rekeyedTo("newcomer-key", Reassignment{LastBlockID: testLastBlockID, Name: "newcomer"}),
+		"frozen at birth":          rekeyedTo("newcomer-key", Reassignment{LastBlockID: testLastBlockID, Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50"), Freeze: true}),
+		"under a name in capitals": rekeyedTo("newcomer-key", Reassignment{LastBlockID: testLastBlockID, Name: "Newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")}),
 		"with another key's proof": wrongProof,
 	} {
 		if votedAction(action, "bank-a", "bank-b").Valid(chain.Scheme, chain.NetworkID, chain.ValidatorRule.SetFor(state), state) {
@@ -131,7 +131,7 @@ func TestNameActionCreatesANewName(t *testing.T) {
 func TestNameActionRekeysAndUnfreezes(t *testing.T) {
 	chain, state := requestFixture()
 	_, frozen := nextBlock(t, chain, state, requests(freezeOf("alice", requestBlock)))
-	recovery := votedAction(rekeyedTo("alice-recovered", Reassignment{Name: "alice", Unfreeze: true, Sequence: frozen.GovernanceSequence}), "bank-a", "bank-b")
+	recovery := votedAction(rekeyedTo("alice-recovered", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Unfreeze: true, Sequence: frozen.GovernanceSequence}), "bank-a", "bank-b")
 	_, recovered := nextBlock(t, chain, frozen, BlockContent{Reassignment: recovery})
 	alice := accountOf(t, recovered, "alice")
 	if alice.Frozen || alice.PublicKey != testSigner("alice-recovered").PublicKeyBase64() || alice.Amount.Cmp(rational("10")) != 0 || recovered.GovernanceSequence != frozen.GovernanceSequence+1 {
@@ -151,12 +151,12 @@ func TestUnfreezeRequiresANewKey(t *testing.T) {
 		state  LedgerState
 		action Reassignment
 	}{
-		{"an unfreeze without a new key", frozen, Reassignment{Name: "alice", Unfreeze: true}},
-		{"an unfreeze to bob's key", frozen, rekeyedTo("bob", Reassignment{Name: "alice", Unfreeze: true})},
-		{"a frozen name's new key without an unfreeze", frozen, rekeyedTo("alice-recovered", Reassignment{Name: "alice"})},
-		{"an unfreeze of a name that is not frozen", state, rekeyedTo("alice-recovered", Reassignment{Name: "alice", Unfreeze: true})},
-		{"a freeze with an unfreeze", frozen, rekeyedTo("alice-recovered", Reassignment{Name: "alice", Freeze: true, Unfreeze: true})},
-		{"a freeze with a new key", state, rekeyedTo("alice-recovered", Reassignment{Name: "alice", Freeze: true})},
+		{"an unfreeze without a new key", frozen, Reassignment{LastBlockID: testLastBlockID, Name: "alice", Unfreeze: true}},
+		{"an unfreeze to bob's key", frozen, rekeyedTo("bob", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Unfreeze: true})},
+		{"a frozen name's new key without an unfreeze", frozen, rekeyedTo("alice-recovered", Reassignment{LastBlockID: testLastBlockID, Name: "alice"})},
+		{"an unfreeze of a name that is not frozen", state, rekeyedTo("alice-recovered", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Unfreeze: true})},
+		{"a freeze with an unfreeze", frozen, rekeyedTo("alice-recovered", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Freeze: true, Unfreeze: true})},
+		{"a freeze with a new key", state, rekeyedTo("alice-recovered", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Freeze: true})},
 	} {
 		if votedAction(testCase.action, "bank-a", "bank-b").Valid(chain.Scheme, chain.NetworkID, chain.ValidatorRule.SetFor(testCase.state), testCase.state) {
 			t.Errorf("%s was valid", testCase.name)
@@ -169,7 +169,7 @@ func TestUnfreezeRequiresANewKey(t *testing.T) {
 // a genuine key, as long as the key, used to pass FitsState and fail only at the proof.
 func TestNameActionNewKeyIsAKeyInItsOneSpelling(t *testing.T) {
 	_, state := requestFixture()
-	action := rekeyedTo("newcomer-key", Reassignment{Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")})
+	action := rekeyedTo("newcomer-key", Reassignment{LastBlockID: testLastBlockID, Name: "newcomer", PreviousAmount: rational("0"), NewAmount: rational("50")})
 	if err := action.FitsState(state); err != nil {
 		t.Fatalf("premise: the action fits the state (%v)", err)
 	}
@@ -184,14 +184,14 @@ func TestNameActionNewKeyIsAKeyInItsOneSpelling(t *testing.T) {
 func TestNameActionCanClearTheBank(t *testing.T) {
 	chain, state := requestFixture()
 	for bank, want := range map[string]string{"-": "", "": "bank-a", "bank-b": "bank-b"} {
-		_, next := nextBlock(t, chain, state, BlockContent{Reassignment: votedAction(Reassignment{Name: "alice", Bank: bank}, "bank-a", "bank-b")})
+		_, next := nextBlock(t, chain, state, BlockContent{Reassignment: votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "alice", Bank: bank}, "bank-a", "bank-b")})
 		if got := accountOf(t, next, "alice").Bank; got != want {
 			t.Errorf("an action with bank %q left alice's bank of record %q, want %q", bank, got, want)
 		}
 	}
 	_, frozen := nextBlock(t, chain, state, requests(freezeOf("bob", requestBlock)))
 	for name, bank := range map[string]string{"the name itself": "alice", "a frozen name": "bob", "no name at all": "nobody"} {
-		if votedAction(Reassignment{Name: "alice", Bank: bank}, "bank-a", "bank-b").Valid(chain.Scheme, chain.NetworkID, chain.ValidatorRule.SetFor(frozen), frozen) {
+		if votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "alice", Bank: bank}, "bank-a", "bank-b").Valid(chain.Scheme, chain.NetworkID, chain.ValidatorRule.SetFor(frozen), frozen) {
 			t.Errorf("an action making %s alice's bank was valid", name)
 		}
 	}
@@ -202,7 +202,7 @@ func TestNameActionCanClearTheBank(t *testing.T) {
 // block that carries one is refused.
 func TestNameActionWinsOverASameBlockRequest(t *testing.T) {
 	chain, state := requestFixture()
-	action := votedAction(Reassignment{Name: "alice", PreviousAmount: rational("10"), NewAmount: rational("0")}, "bank-a", "bank-b")
+	action := votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "alice", PreviousAmount: rational("10"), NewAmount: rational("0")}, "bank-a", "bank-b")
 	for name, request := range map[string]NameRequest{
 		"its key change":   keyChangeOf("alice", "bank-a", "alice-new", requestBlock),
 		"its freeze":       freezeOf("alice", requestBlock),
@@ -221,7 +221,7 @@ func TestNameActionWinsOverASameBlockRequest(t *testing.T) {
 func TestNameActionClearsThePendingChange(t *testing.T) {
 	chain, state := requestFixture()
 	_, filed := nextBlock(t, chain, state, requests(keyChangeOf("alice", "bank-a", "thief-key", requestBlock)))
-	_, acted := nextBlock(t, chain, filed, BlockContent{Reassignment: votedAction(Reassignment{Name: "alice", Sequence: filed.GovernanceSequence}, "bank-a", "bank-b")})
+	_, acted := nextBlock(t, chain, filed, BlockContent{Reassignment: votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "alice", Sequence: filed.GovernanceSequence}, "bank-a", "bank-b")})
 	if alice := accountOf(t, acted, "alice"); alice.PendingKey != "" || alice.PendingHeight != 0 || alice.PublicKey != testSigner("alice").PublicKeyBase64() {
 		t.Errorf("after the action alice is %+v: want her change gone and her key kept", alice)
 	}
@@ -241,7 +241,7 @@ func TestInBlockOrderIsFreezesThenActionThenDueChanges(t *testing.T) {
 		keyChangeOf("carol", "bank-b", "carol-new", requestBlock), // co-signed by bank-b, frozen below
 		keyChangeOf("bob", "bank-a", "shared-key", requestBlock),  // to the key the action gives alice
 	))
-	action := votedAction(rekeyedTo("shared-key", Reassignment{Name: "alice", Sequence: filed.GovernanceSequence}), "bank-a", "bank-b")
+	action := votedAction(rekeyedTo("shared-key", Reassignment{LastBlockID: testLastBlockID, Name: "alice", Sequence: filed.GovernanceSequence}), "bank-a", "bank-b")
 	block, due := nextBlock(t, chain, filed, BlockContent{Reassignment: action, NameRequests: []NameRequest{freezeOf("bank-b", requestBlock+1)}})
 	if block.Content.Reassignment == nil || len(block.Content.NameRequests) != 1 {
 		t.Fatal("premise: the block carries the action and bank-b's freeze, in the block both changes fall due")
@@ -259,7 +259,7 @@ func TestInBlockOrderIsFreezesThenActionThenDueChanges(t *testing.T) {
 func TestNameActionSurvivesAnEarlierKeyChange(t *testing.T) {
 	chain, state := requestFixture()
 	state.Parameters.ChangeDelayBlocks = 1
-	action := votedAction(Reassignment{Name: "alice", PreviousAmount: rational("9"), NewAmount: rational("5"), Sequence: state.GovernanceSequence}, "bank-a", "bank-b")
+	action := votedAction(Reassignment{LastBlockID: testLastBlockID, Name: "alice", PreviousAmount: rational("9"), NewAmount: rational("5"), Sequence: state.GovernanceSequence}, "bank-a", "bank-b")
 	_, filed := nextBlock(t, chain, state, requests(keyChangeOf("alice", "bank-a", "alice-new", requestBlock)))
 	_, rekeyed := nextBlock(t, chain, filed, BlockContent{})
 	if accountOf(t, rekeyed, "alice").PublicKey != testSigner("alice-new").PublicKeyBase64() {

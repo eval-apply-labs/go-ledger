@@ -174,7 +174,7 @@ both: see [governance.md](governance.md#names-as-a-name-service).
   `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin -outform der | sha256sum`.
 
 Once every validator has an IP address, as here, validators take their peers from the chain as they
-open, and push nothing to a node that is not a validator (see
+open (while one has none, each gossips to its configured peers and to every validator that has one), and push nothing to a node that is not a validator (see
 [api.md](api.md#how-messages-travel)). A genesis name may have no bank of record (`""`); such a
 name changes its key only by the ⅔, and can get a bank by a bank change.
 
@@ -199,7 +199,7 @@ Each node reads its own JSON config (`server -config node.json`).
 | `publicKey` | the node's public key, as `keygen` prints it. Every signature the node makes, or its signer answers, must verify under it |
 | `privateKey` | the private key, as `keygen` prints it, for a key in the engine's own process. The node derives the public key from the seed, refuses a pair that does not match, and makes one test signature at start. Set this or `signer`, not both |
 | `signer` | the signer that holds the key, as `{"url": "http://172.28.71.254:7000", "client": "engine", "secretFile": "engine.secret"}`: where it listens, the client name its config gives the engine, and that client's secret file. At start the engine makes its test signature through it, so the signer must be up (see [Running a signer](#running-a-signer)) |
-| `peers` | base URLs of the other validators' gossip ports, for example `["http://203.0.113.2:8070"]`. A validator uses them until every validator has an IP address on chain; an observer, and the only validator of a network, keep them |
+| `peers` | base URLs of the other validators' gossip ports, for example `["http://203.0.113.2:8070"]`. A validator uses them, with every validator that has published, until every validator has an IP address on chain, and none of them after; an observer, and the only validator of a network, keep them |
 | `bootstrap` | base URLs to fetch a verified checkpoint from at start: banks' public addresses, such as `"https://bank-b.example"`, or gossip ports that let this node in. The running catch-up asks them too, every 3 s or every 5 block intervals if that is longer, with its gossip peers and every other validator's public address (see [A joining node](#a-joining-node)). Empty on a new network |
 | `snapshotPath` | where the node keeps its snapshot; its sign log and record files go beside it. Required on a node whose name is a static validator, and on every node in dynamic mode |
 | `backupPath` | optional: an off-machine copy of the snapshot, for example on a mounted share; never the sign log; one write at a time. The rename is atomic only on a local file system: on NFS or CIFS a mirror can fail, and a failed mirror is ignored, with no log line |
@@ -1218,6 +1218,14 @@ votes and proposals through them on their own. Nobody has to act.
   about a minute when it is busy, or about five hours when it idles, and a payment that arrives
   after it is refused. A customer cut off from a fast chain needs some network path, or has to wait
   (owner, 2026-11-01).
+
+## Upgrading to a new release
+
+Every node must run the same release (see [security.md](security.md#fixed-by-construction)): two
+releases may hash or judge a block differently, and then their nodes part ways. So the banks agree
+on a height, stop their engines once it has committed, install the release, and start again
+together. Never upgrade one bank at a time while the chain runs. A release that changes what is
+signed or hashed says so, and needs a new network (below).
 
 ## Starting a new network
 

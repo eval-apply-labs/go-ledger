@@ -103,13 +103,13 @@ func VerifyPayment(scheme signing.Scheme, networkID, publicKey string, payment P
 // ProcessPayments applies a batch of payments to a set of accounts and returns the new account set,
 // in the same order: a payment moves money between existing names and never creates or deletes an
 // account. It is a pure function of (accounts, payments, transactionCost); the input slices are not
-// mutated.
+// mutated. The payments of a payer they together overdraw move nothing (OverdrawingPayers).
 //
 // Integrity invariant (audit B1 / B2): a payment may move value only if its amount is at least the
 // transaction cost (so never negative; a zero amount passes only at a zero cost, and moves nothing) AND
 // its payer and payee are existing accounts. Checking neither allows two ways to MINT supply:
 //
-//	B1  a negative amount is never overdraft-banned and the "credit - debit" step subtracts
+//	B1  a negative amount never counts as an overdraw and the "credit - debit" step subtracts
 //	    the negative, ballooning the payer's balance;
 //	B2  a non-existent payer is synthesised at zero, driven negative and dropped, so the
 //	    payee's credit is minted from nothing.
@@ -119,64 +119,14 @@ func VerifyPayment(scheme signing.Scheme, networkID, publicKey string, payment P
 // cost clamp are a second line of defence on the money path, so neither mint is representable even
 // for a caller that skips those checks.
 func ProcessPayments(accounts []Account, payments []Payment, transactionCost *big.Rat) []Account {
-	if transactionCost == nil || transactionCost.Sign() < 0 {
-		// Treat an unset cost as zero rather than panicking on Cmp. A NEGATIVE cost is clamped for the
-		// same conservation reason: it would credit each payee Amount-cost > Amount (minting |cost| per
-		// payment) and let negative amounts through the below-cost filter. The genesis file and every
-		// parameter change pass LedgerParameters.Acceptable, which refuses a negative cost; this keeps
-		// supply conserved even for a caller that bypasses it.
-		transactionCost = new(big.Rat)
-	}
-	indexByName := make(map[string]int, len(accounts))
-	for index, account := range accounts {
-		indexByName[account.Name] = index
-	}
-
-	// B1/B2 guard: keep only strictly-valid payments; and collapse duplicate CONTENT so a malleated
-	// signature (a second valid encoding of the same payment) can never debit the payer twice, even
-	// in a hand-crafted block. Deterministic (first occurrence wins over the block's fixed order), so
-	// every node computes the same result. Note: two payments the payer genuinely means as distinct
-	// must differ in a field (e.g. the Comment) — identical content collapses to one.
-	seen := make(map[string]bool)
-	var acceptedPayments []Payment
-	for _, payment := range payments {
-		if payment.Amount == nil || payment.Amount.Cmp(transactionCost) < 0 {
-			continue // nil, or below the cost (never negative): so every negative is excluded, and zero unless the cost is 0
-		}
-		_, payerExists := indexByName[payment.From]
-		_, payeeExists := indexByName[payment.To]
-		if !payerExists || !payeeExists {
-			continue // both names must exist: a payment never creates an account
-		}
-		paymentID := PaymentID(payment)
-		if seen[paymentID] {
-			continue // duplicate content (e.g. a malleated-signature copy) -- apply once
-		}
-		seen[paymentID] = true
-		acceptedPayments = append(acceptedPayments, payment)
-	}
-
-	// Ban any payer whose total outgoing would overdraw their balance. Deliberate (see findings.md,
-	// design decision): honest intake refuses such payments up front (the node's payment intake), and a
-	// block carries no payment larger than its payer's balance on its own (PaymentFitsState), so a
-	// committed overdraw means two or more signed payments that together overdraw: a misused/cloned
-	// key. The ban destroys the payer's pre-block balance and cancels its payments; credits it receives
-	// in the same block still land.
-	outgoing := map[string]*big.Rat{}
-	for _, payment := range acceptedPayments {
-		addToTotal(outgoing, payment.From, payment.Amount)
-	}
-	banned := map[string]bool{}
-	for payerName, totalOutgoing := range outgoing {
-		if accounts[indexByName[payerName]].Amount.Cmp(totalOutgoing) < 0 {
-			banned[payerName] = true
-		}
-	}
+	transactionCost = costOrZero(transactionCost)
+	applied := paymentsThatMove(accounts, payments, transactionCost)
+	overdrawing := overdrawingPayers(accounts, applied)
 
 	debit := map[string]*big.Rat{}  // payer -> total sent
 	credit := map[string]*big.Rat{} // payee -> total received (net of the transaction cost)
-	for _, payment := range acceptedPayments {
-		if banned[payment.From] {
+	for _, payment := range applied {
+		if overdrawing[payment.From] {
 			continue
 		}
 		addToTotal(debit, payment.From, payment.Amount)
@@ -189,13 +139,10 @@ func ProcessPayments(accounts []Account, payments []Payment, transactionCost *bi
 	for index, account := range result {
 		totalReceived, credited := credit[account.Name]
 		totalSent, debited := debit[account.Name]
-		if !credited && !debited && !banned[account.Name] {
+		if !credited && !debited {
 			continue
 		}
-		newAmount := new(big.Rat)
-		if !banned[account.Name] {
-			newAmount.Set(account.Amount)
-		}
+		newAmount := new(big.Rat).Set(account.Amount)
 		if credited {
 			newAmount.Add(newAmount, totalReceived)
 		}
@@ -205,6 +152,73 @@ func ProcessPayments(accounts []Account, payments []Payment, transactionCost *bi
 		result[index].Amount = newAmount
 	}
 	return result
+}
+
+// OverdrawingPayers names each payer whose payments of one block together pass its balance before the
+// block. Honest intake refuses a payment that would (the node's payment intake), and a block carries no
+// payment larger than its payer's balance on its own (PaymentFitsState), so a committed overdraw is two
+// or more signed payments that together overdraw: a cloned key, or a wallet that lost its count. The
+// block is valid, so that no proposer can stall the chain with one; the payer's payments in it move
+// nothing (ProcessPayments), and the block freezes the name, as its holder would on finding its key
+// in other hands (frozenNames): the balance stays, and the ⅔ unfreeze the name with a new key.
+func OverdrawingPayers(accounts []Account, payments []Payment, transactionCost *big.Rat) map[string]bool {
+	return overdrawingPayers(accounts, paymentsThatMove(accounts, payments, costOrZero(transactionCost)))
+}
+
+// overdrawingPayers is OverdrawingPayers of the payments that move money (paymentsThatMove).
+func overdrawingPayers(accounts []Account, applied []Payment) map[string]bool {
+	outgoing := map[string]*big.Rat{}
+	for _, payment := range applied {
+		addToTotal(outgoing, payment.From, payment.Amount)
+	}
+	overdrawing := map[string]bool{}
+	for _, account := range accounts {
+		if totalOutgoing, pays := outgoing[account.Name]; pays && account.Amount.Cmp(totalOutgoing) < 0 {
+			overdrawing[account.Name] = true
+		}
+	}
+	return overdrawing
+}
+
+// costOrZero is the transaction cost, or zero for an unset or a negative one. An unset cost would
+// panic on Cmp. A negative cost would credit each payee Amount-cost > Amount, minting |cost| a payment,
+// and let negative amounts through the below-cost filter. The genesis file and every parameter change
+// pass LedgerParameters.Acceptable, which refuses a negative cost; this keeps supply conserved even for
+// a caller that bypasses it.
+func costOrZero(transactionCost *big.Rat) *big.Rat {
+	if transactionCost == nil || transactionCost.Sign() < 0 {
+		return new(big.Rat)
+	}
+	return transactionCost
+}
+
+// paymentsThatMove keeps the strictly valid payments (the B1/B2 guard of ProcessPayments), and one of
+// each content, so a malleated signature (a second valid encoding of the same payment) can never debit
+// the payer twice, even in a hand-crafted block. The first occurrence wins over the block's fixed
+// order, so every node computes the same result. Two payments the payer means as distinct must differ
+// in a field (e.g. the Comment): identical content collapses to one.
+func paymentsThatMove(accounts []Account, payments []Payment, transactionCost *big.Rat) []Payment {
+	exists := make(map[string]bool, len(accounts))
+	for _, account := range accounts {
+		exists[account.Name] = true
+	}
+	seen := make(map[string]bool)
+	var applied []Payment
+	for _, payment := range payments {
+		if payment.Amount == nil || payment.Amount.Cmp(transactionCost) < 0 {
+			continue // nil, or below the cost (never negative): so every negative is excluded, and zero unless the cost is 0
+		}
+		if !exists[payment.From] || !exists[payment.To] {
+			continue // both names must exist: a payment never creates an account
+		}
+		paymentID := PaymentID(payment)
+		if seen[paymentID] {
+			continue // duplicate content (e.g. a malleated-signature copy): applied once
+		}
+		seen[paymentID] = true
+		applied = append(applied, payment)
+	}
+	return applied
 }
 
 func addToTotal(totals map[string]*big.Rat, name string, amount *big.Rat) {

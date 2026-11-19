@@ -3,6 +3,10 @@
 The reviews of go-ledger, and the records of the Phase 2, Phase 3 and Phase 4 builds. One line per
 file and folder; start with the build records.
 
+- [`fresh_review_2026-11-18.md`](fresh_review_2026-11-18.md): a second model's review of the docs
+  and the code after Phase 4, 2026-11-18 and 19: what it found, the fix and the test of each, the
+  owner's decisions (a governance vote's last block, the overdraw as a freeze, no cap on holder
+  freezes), and what was left as it is. A new genesis.
 - [`phase4_progress.md`](phase4_progress.md): the Phase 4 build record: where the branch stands,
   how each slice was built and checked, the owner's decisions, the three independent reviews of
   2026-11-03 and their recheck, what became of each finding, what is left, the owner's answer on the
@@ -46,14 +50,16 @@ file and folder; start with the build records.
 
 ## The commits these files cite
 
-The files here cite commits by hash. On `main`, the work they record is three commits:
+The files here cite commits by hash. On `main`, the work they record is four commits:
 
 - the post-eMudhra review of 2026-10-27 to the end of Phase 2 on 2026-10-31, the child of
   `9a60643`, squashing 430 commits;
 - the scheme drop-in, the owner's decisions on spec §12, Phase 3 and the currency's fee and taxes,
   2026-10-31 to 2026-11-02, the child of the first, squashing 122 commits;
 - Phase 4, the signer, the name service and the joiner, 2026-11-02 to 2026-11-03, the child of the
-  second, squashing 86 commits.
+  second, squashing 86 commits;
+- the review of 2026-11-18 and its fixes, 2026-11-18 to 2026-11-19, the child of the third,
+  squashing 19 commits.
 
 The hashes name commits of those development histories, which the maintainer keeps and which are
 not in this repository. Each squashed commit's tree is its history's last tree, file for file.
