@@ -182,7 +182,8 @@ func TestKeyFileRoundTrip(t *testing.T) {
 
 // The key file holds the private key in the form the network's scheme stores it, in plaintext or
 // sealed, and the publicKey it derives, for display. A file whose private key the scheme cannot parse,
-// such as an earlier network's 64-byte Ed25519 key, is refused with an error that says so.
+// such as the 32-byte seed of the ML-DSA-65 network before the composite, with its 1952-byte key, is
+// refused with an error that says so.
 func TestKeyFileHoldsTheSeed(t *testing.T) {
 	directory := t.TempDir()
 	for name, passphrase := range map[string]string{"plain.json": "", "sealed.json": "correct horse"} {
@@ -211,12 +212,12 @@ func TestKeyFileHoldsTheSeed(t *testing.T) {
 
 	t.Setenv(passphraseEnvironmentVariable, "")
 	earlier := filepath.Join(directory, "earlier.json")
-	data, _ := json.Marshal(signing.KeyFile{PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32)),
-		PrivateKey: base64.StdEncoding.EncodeToString(make([]byte, 64))})
+	data, _ := json.Marshal(signing.KeyFile{PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 1952)),
+		PrivateKey: base64.StdEncoding.EncodeToString(make([]byte, 32))})
 	if err := os.WriteFile(earlier, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := loadOrCreateKey(earlier); err == nil || !strings.Contains(err.Error(), "earlier network") {
-		t.Fatalf("a 64-byte private key must be refused as an earlier network's, got: %v", err)
+		t.Fatalf("a 32-byte private key must be refused as an earlier network's, got: %v", err)
 	}
 }

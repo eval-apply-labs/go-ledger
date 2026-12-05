@@ -211,8 +211,8 @@ func (node *Node) everyInterval(interval func() time.Duration, action func()) {
 // runs (without one nothing is re-gossiped), each tick sends every peer every vote the node holds for
 // the height, about 4.7 KB of JSON each with ML-DSA-65; the last commit's precommits and its
 // decided proposal, block included (lastCommitMessages); and the current round's proposal, block
-// included. A receiver reads and decodes each proposal, up to 2 MiB, before it can drop a copy it
-// holds or one of a height it has left. The loop's eventRegossip handler does the send (reGossip),
+// included. A receiver reads and decodes each proposal, up to maxProposalBytes, before it can drop a
+// copy it holds or one of a height it has left. The loop's eventRegossip handler does the send (reGossip),
 // writes the public bundle (publishBundle), and pulls the other validators' when the height is stuck
 // (pullPublicBundles).
 func (node *Node) reGossipLoop() {
@@ -480,7 +480,7 @@ func (node *Node) trustedFrameOf(checkpoint Checkpoint, view *committedView) *co
 }
 
 // MaxCheckpointBytes bounds a fetched checkpoint. It is generous, because an honest checkpoint holds
-// every account plus a commit certificate and soon outgrows the 1 MiB intake bound, but finite: the
+// every account plus a commit certificate and soon outgrows the intake bound, but finite: the
 // body is read before anything in it is verified, so one catch-up source must not be able to make
 // this node read and decode without limit.
 const MaxCheckpointBytes = 64 << 20
@@ -536,7 +536,7 @@ func fetchPublicBundle(client *http.Client, publicAddress string) []byte {
 	if response.StatusCode != http.StatusOK {
 		return nil
 	}
-	bundle, err := io.ReadAll(io.LimitReader(response.Body, MaxPublicBundleBytes))
+	bundle, err := io.ReadAll(io.LimitReader(response.Body, int64(MaxPublicBundleBytes)))
 	if err != nil {
 		return nil
 	}

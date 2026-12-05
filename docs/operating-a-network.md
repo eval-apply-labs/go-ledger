@@ -28,18 +28,19 @@ static. `make images` builds the same programs into container images (see
 
 ## Generate keys
 
-Every node needs an ML-DSA-65 key pair, an observer included, since every node signs a receipt for
+Every node needs a key pair of the network's scheme, the composite of ML-DSA-65, Ed25519 and SLH-DSA, an observer included, since every node signs a receipt for
 each payment a wallet posts to it (`/hdls/pay`): in its config, or in the signer its config names
 (see [Running a signer](#running-a-signer)). So does every genesis account. Generate each pair on
 the machine that will hold it; the private key never leaves that machine.
 
 ```
 $ ./bin/keygen
-publicKey:  76kiA96VYFo6sp0MhkT+rh97sh/5hUYTEE8vSYCUhpWv/qYY…   (2604 characters)
-privateKey: 6KAw6+2LUXVFz4FVvvpX2Lx/lpKyXKfVd1+xu7aAORQ=
+publicKey:  ZipOk1BL/9y7GIsAS0ZTcEbPem1bF/6HCCiG5Zz4QRLP7u5M…   (2688 characters)
+privateKey: IxXhfSPCnlkPVD1mlNCG15KUc51SzQMB2ku9YL7bizPtsyjb…   (152 characters)
 ```
 
-The private key is the 32-byte seed the key derives from. The public key goes into the genesis file
+The private key is the seeds the key derives from: the ML-DSA-65 seed, the Ed25519 seed and the three
+SLH-DSA seeds, 112 bytes. The public key goes into the genesis file
 as the key of a name; the name is the identity. People who join later make their key in their
 wallet and register it at their bank (see the [user manual](../ui/USER_MANUAL.md)).
 
@@ -48,7 +49,7 @@ file. `keygen` prints the public key only, and writes the key file, which it nev
 
 ```
 $ ./bin/keygen -encrypt bank-a.key.json -passphrase-file bank-a.passphrase
-76kiA96VYFo6sp0MhkT+rh97sh/5hUYTEE8vSYCUhpWv/qYY…   (2604 characters)
+ZipOk1BL/9y7GIsAS0ZTcEbPem1bF/6HCCiG5Zz4QRLP7u5M…   (2688 characters)
 ```
 
 Each of the signer's clients needs a secret of its own, which `keygen -secret` prints: 64 lowercase
@@ -99,7 +100,7 @@ Every node of a network reads the same genesis file, byte for byte (`genesisPath
 | `blockIntervalMs` | `1000` | the wait between a commit and the next height |
 | `stepTimeoutMs` | `3000` | the base step timeout, and the re-gossip interval |
 | `maxPeers` | `0` | 0 gossips to every peer |
-| `maxMessageBytes` | `6400` | the largest payment or update JSON; fits the largest payment, with every comment byte escaped. It follows the scheme's signature size: 6400 is ML-DSA-65's |
+| `maxMessageBytes` | `29300` | the largest payment or update JSON; fits the largest payment, with every comment byte escaped. It follows the scheme's signature size: 29300 is the composite of three schemes' (6400 was ML-DSA-65's alone) |
 | `newKeyFee` | `"1"` | the fee of a registration, key change or bank change |
 | `changeDelayBlocks` | `86400` | about a day at one block a second |
 | `retainBlocks` | `604800` | how long the signature record keeps a block |
@@ -111,7 +112,7 @@ the parameters' bounds are in [governance.md](governance.md#the-parameters).
 
 `ValidateGenesis` refuses the file, naming the field to fix, if: a name is not canonical (1 to 32
 lowercase letters, digits and hyphens, starting and ending with a letter or a digit) or is given
-twice; the gossip port is not from 1 to 65535; a key is not an ML-DSA-65 key in canonical base64, or
+twice; the gossip port is not from 1 to 65535; a key is not a key of the network's scheme in canonical base64, or
 is given twice; an amount does not parse or is above `maxAccountBalance` (zero is allowed); a
 public address or an IP address is not in its one plain form (below); a delegate is not an account;
 a bank is the account's own name or not a name the genesis seats; both or neither of `validators`
@@ -126,7 +127,7 @@ missing parameter and any unknown key.
   "gossipPort": 8070,
   "parameters": {
     "transactionCost": "0.1", "blockIntervalMs": 1000, "stepTimeoutMs": 3000, "maxPeers": 0,
-    "maxMessageBytes": 6400, "newKeyFee": "1", "changeDelayBlocks": 86400,
+    "maxMessageBytes": 29300, "newKeyFee": "1", "changeDelayBlocks": 86400,
     "retainBlocks": 604800, "maxPaymentAmount": "100000", "maxAccountBalance": "10000000"
   },
   "validators": [{ "name": "bank-a", "power": 1 }, { "name": "bank-b", "power": 1 },

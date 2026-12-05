@@ -182,8 +182,12 @@ func TestProposalLabelledWithOldHeightCannotReplayPayments(t *testing.T) {
 		t.Fatal("premise: a block labelled with height 1 carries the height-1 payment")
 	}
 	byzantineProposal := proposalOf(testSigner(attacker), attacker, attackHeight, 0, block)
-	// Re-sent until attackHeight commits, as a proposer re-gossips, so each node holds it as soon as
-	// it enters attackHeight.
+	// Re-sent until attackHeight commits, as a proposer re-gossips, so each node holds it soon after it
+	// enters attackHeight, well within the 300 ms its propose step waits. Every 50 ms, not faster: the
+	// signature is authentic and the body is not the one signed, so each copy costs a node a signature
+	// check (step 5 of onProposal comes before step 6), and with the composite that takes about 5.7 ms.
+	// A copy every 5 ms outran the checks, the honest messages of round 1 queued behind the copies, and
+	// the attack height took 16 to 61 s to commit, against a deadline of 20.
 	stop := make(chan struct{})
 	defer close(stop)
 	go func() {
@@ -191,7 +195,7 @@ func TestProposalLabelledWithOldHeightCannotReplayPayments(t *testing.T) {
 			select {
 			case <-stop:
 				return
-			case <-time.After(5 * time.Millisecond):
+			case <-time.After(50 * time.Millisecond):
 				for _, node := range nodes {
 					node.SubmitProposal(byzantineProposal)
 				}

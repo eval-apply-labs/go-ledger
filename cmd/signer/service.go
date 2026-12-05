@@ -23,9 +23,9 @@ import (
 )
 
 // maxRequestBytes caps a request's body. It holds the fields of the largest message the ledger takes,
-// ledger.MaxMessageBytesLimit (1 MiB), in base64, which adds a third, with a few bytes of JSON each:
-// twice the limit, 2 MiB.
-const maxRequestBytes = 2 * ledger.MaxMessageBytesLimit
+// ledger.MaxMessageBytesLimit (6 MiB with the network's scheme), in base64, which adds a third, with a
+// few bytes of JSON each: twice the limit.
+var maxRequestBytes = 2 * ledger.MaxMessageBytesLimit
 
 // conflictMark marks, in the audit log and the answer, a request refused because its slot is signed with
 // other fields: the engine is broken, or someone else is driving it (spec §2.4, rule 3).
@@ -100,7 +100,7 @@ func (service *SigningService) ServeHTTP(responseWriter http.ResponseWriter, req
 // reason: 401 for a missing or malformed Authorization header, an unknown client or an HMAC that does
 // not match the body; 400 for a body that is not a request, or fields that do not fit the domain's
 // layout; 403 for a domain not in the client's list, or fields that name another than the bank; 409
-// for a vote or a proposal its slot rules refuse; 413 for a body over 2 MiB (maxRequestBytes). A failure
+// for a vote or a proposal its slot rules refuse; 413 for a body over maxRequestBytes. A failure
 // of the signer itself, its audit log or its key, is 500; one of its sign log stops it (takeSlot). Every
 // answer is written to the audit log first, and a signature whose line cannot be written is not given.
 // A request whose client has gone by its turn gets nothing.
@@ -119,7 +119,7 @@ func (service *SigningService) handleSign(responseWriter http.ResponseWriter, re
 	var entry auditEntry
 	if err != nil {
 		entry.Client, _ = parseAuthorization(request.Header.Get("Authorization"))
-		err = refusal{http.StatusRequestEntityTooLarge, "the body is over 2 MiB, or could not be read"}
+		err = refusal{http.StatusRequestEntityTooLarge, fmt.Sprintf("the body is over %d MiB, or could not be read", maxRequestBytes>>20)}
 	} else {
 		signature, entry, err = service.sign(request.Header.Get("Authorization"), body)
 	}

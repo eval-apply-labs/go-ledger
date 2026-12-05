@@ -102,8 +102,8 @@ func TestProposalStaysUnderTheContentBudget(t *testing.T) {
 	if contentBytes > maxBlockContentBytes || len(block.Content.AccountUpdates) >= queued {
 		t.Fatalf("carried %d of %d updates, %d content bytes: want the budget (%d) to cut the block", len(block.Content.AccountUpdates), queued, contentBytes, maxBlockContentBytes)
 	}
-	if proposal, _ := json.Marshal(block); len(proposal) >= 2<<20 {
-		t.Fatalf("the proposal is %d bytes, over the 2 MiB every peer decodes", len(proposal))
+	if proposal, _ := json.Marshal(block); int64(len(proposal)) >= MaxProposalBytes {
+		t.Fatalf("the proposal is %d bytes, over the %d every peer decodes", len(proposal), MaxProposalBytes)
 	}
 	if _, err := ApplyBlock(testChain(), previousState, zeroHash, block); err != nil {
 		t.Fatalf("the budgeted block should apply: %v", err)

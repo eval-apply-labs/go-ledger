@@ -71,20 +71,72 @@ func signatureBase64Length() int64 {
 	return int64(signing.SignatureBase64Length(signing.NetworkScheme()))
 }
 
+func publicKeyBase64Length() int64 {
+	return int64(signing.PublicKeyBase64Length(signing.NetworkScheme()))
+}
+
 func roundUpToHundred(bytes int64) int64 { return (bytes + 99) / 100 * 100 }
 
-// The ceilings and floors Acceptable holds the parameters to (spec 3.4). MaxMessageBytesLimit is the
-// 1 MiB every route but the proposal's decodes a body under (the node's maxBodyBytes is this constant).
-// The ceilings on the delay and the retention keep a height plus either far inside int64, and stop one
-// vote, or one typo, from filing changes that never fall due: 30 days and ten years at one block per
-// second.
+func roundUpToMiB(bytes int64) int64 { return (bytes + 1<<20 - 1) >> 20 << 20 }
+
+// The ceilings and floors Acceptable holds the parameters to (spec 3.4). The ceilings on the delay and
+// the retention keep a height plus either far inside int64, and stop one vote, or one typo, from filing
+// changes that never fall due: 30 days and ten years at one block per second.
 const (
 	MaxPeersLimit        = 1000
-	MaxMessageBytesLimit = 1 << 20
 	MaxChangeDelayBlocks = 2_592_000
 	MinRetainBlocks      = 1000
 	MaxRetainBlocks      = 315_360_000
 )
+
+// CertificateCapacity is the number of validators whose ⅔ certificates the byte bounds are sized for:
+// a certificate with a vote from each, of the network's signature size, fits MaxMessageBytesLimit, and
+// a block that carries it fits MaxProposalBytes. It is about what 1 MiB held with ML-DSA-65 alone (232),
+// so a larger signature raises the bounds rather than lowering the number of validators.
+// TestTheBoundsFitACertificateOfCertificateCapacity builds the largest such messages.
+const CertificateCapacity = 224
+
+// The JSON of a certificate's vote beside its signature: {"Validator":"<a name of up to 32 bytes>",
+// "Signature":"…"}, and the comma after it; and of a ⅔ name action, the largest message that carries a
+// certificate, beside its votes, its new key and the new key's signature: its name, amounts, bank,
+// flags, sequence and last block, and their keys. A parameter change beside its votes is smaller.
+const (
+	certificateVoteBytesBesideTheSignature       = 64
+	nameActionBytesBesideItsVotesKeyAndSignature = 2048
+)
+
+// MaxMessageBytesLimit is the most a vote can set MaxMessageBytes to, and the bound every route but the
+// proposal's decodes a body under (the node's maxBodyBytes): a ⅔ name action with a vote from each of
+// CertificateCapacity validators, rounded up to a MiB. It follows the network's signature and key
+// sizes: 1 MiB with ML-DSA-65 alone, as it was, and 6 MiB with the composite of ML-DSA-65, Ed25519 and
+// SLH-DSA-SHAKE-128f, whose signature is 27284 characters.
+var MaxMessageBytesLimit = maxMessageBytesLimitFor(signatureBase64Length(), publicKeyBase64Length())
+
+// maxMessageBytesLimitFor is MaxMessageBytesLimit for a scheme whose signatures and public keys take
+// signatureLength and publicKeyLength characters in base64.
+func maxMessageBytesLimitFor(signatureLength, publicKeyLength int64) int64 {
+	return roundUpToMiB(CertificateCapacity*(certificateVoteBytesBesideTheSignature+signatureLength) +
+		publicKeyLength + signatureLength + nameActionBytesBesideItsVotesKeyAndSignature)
+}
+
+// proposalBytesBesideEachSignature is what a block and its envelope hold beside each signature they
+// carry outside the content and the certificate: a signed proposal's or a vote's fields, with their
+// JSON.
+const proposalBytesBesideEachSignature = 2048
+
+// MaxProposalBytes is the bound every peer decodes a proposal under: a block's content
+// (maxBlockContentBytes), a ⅔ certificate (MaxMessageBytesLimit), and the evidence and the envelope:
+// maxEvidencePerBlock items of two signed votes or proposals each, and the proposal's own signature,
+// each with proposalBytesBesideEachSignature, rounded up to a MiB. 2 MiB with ML-DSA-65 alone, as it
+// was, and 8 MiB with the composite of three schemes.
+var MaxProposalBytes = maxProposalBytesFor(signatureBase64Length(), MaxMessageBytesLimit)
+
+// maxProposalBytesFor is MaxProposalBytes for a scheme whose signatures take signatureLength characters
+// in base64, with messageBytesLimit as MaxMessageBytesLimit.
+func maxProposalBytesFor(signatureLength, messageBytesLimit int64) int64 {
+	return roundUpToMiB(maxBlockContentBytes + messageBytesLimit +
+		(2*maxEvidencePerBlock+1)*(signatureLength+proposalBytesBesideEachSignature))
+}
 
 // DefaultParameters are the parameters a new network starts from (spec 2.4); the demo and the test
 // fixtures start from them too.

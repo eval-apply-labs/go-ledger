@@ -6,8 +6,8 @@ set -u
 out=$1; shift
 files=(); for file in "$@"; do files+=("$(realpath "$file")"); done
 rm -rf "$out" && mkdir -p "$out" && git archive HEAD | tar -x -C "$out" || exit 1
-cd "$out" && rm signing/mldsa65.go signing/mldsa65_test.go signing/mldsa65_fips140v1.go && cp "${files[@]}" signing/
-echo "== files changed: removed signing/mldsa65*.go (3), added $(for file in "${files[@]}"; do printf 'signing/%s ' "$(basename "$file")"; done)"
+cd "$out" && rm signing/mldsa65*.go signing/ed25519*.go signing/slhdsa*.go signing/composite*.go signing/network.go && cp "${files[@]}" signing/
+echo "== files changed: removed the composite scheme and its components (signing/network.go, composite*, mldsa65*, ed25519*, slhdsa*), added $(for file in "${files[@]}"; do printf 'signing/%s ' "$(basename "$file")"; done)"
 echo "== ML-DSA-65 named in Go code outside comments: $(grep -rnE 'mldsa65|MLDSA65|ML-DSA-65' --include=*.go . | grep -v '^./review' | sed -E 's|//.*$||' | grep -E 'mldsa65|MLDSA65|ML-DSA-65' | cut -d: -f1 | sort -u | tr '\n' ' ')"
 export GOTOOLCHAIN=auto GOLEDGER_CHAOS_SLACK=4
 gofmt -l . | grep -v '^review/'

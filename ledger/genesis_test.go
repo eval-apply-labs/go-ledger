@@ -311,7 +311,7 @@ func TestGenesisRefusesWhatNoLedgerCouldHold(t *testing.T) {
 			genesis.Validators, genesis.ValidatorThreshold = nil, "500"
 			genesis.Parameters.MaxPeers, genesis.Parameters.StepTimeoutMs = 1, 400
 		}, "stepTimeoutMs must cover the gossip fan-out (>= 250 ms per relay hop for 2 validators with maxPeers 1)"},
-		{"a message bound too small for a payment", func(genesis *Genesis) { genesis.Parameters.MaxMessageBytes = 100 }, fmt.Sprintf("maxMessageBytes 0 or %d..1048576", MinMessageBytes())},
+		{"a message bound too small for a payment", func(genesis *Genesis) { genesis.Parameters.MaxMessageBytes = 100 }, fmt.Sprintf("maxMessageBytes 0 or %d..%d", MinMessageBytes(), MaxMessageBytesLimit)},
 		{"no transaction cost", func(genesis *Genesis) { genesis.Parameters.TransactionCost = nil }, "parameters a vote could never set"},
 		{"a change delay of 0", func(genesis *Genesis) { genesis.Parameters.ChangeDelayBlocks = 0 }, "changeDelayBlocks 1..2592000"},
 		{"a retention below its floor", func(genesis *Genesis) { genesis.Parameters.RetainBlocks = 999 }, "retainBlocks 1000..315360000"},

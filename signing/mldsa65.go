@@ -6,26 +6,24 @@ import (
 	"fmt"
 )
 
-// mldsa65 is ML-DSA-65 (FIPS 204, NIST security level 3), the network's only signature scheme,
-// from the standard library's crypto/mldsa. A private key is stored as its 32-byte seed. A public key
-// is 1952 bytes and a signature 3309 bytes. Every node must verify exactly as every other does, so
-// the scheme is fixed at genesis. The type is unexported, so no package outside signing can name it:
-// the files named mldsa65*.go are all that change with the scheme.
-type mldsa65 struct{} // implements Scheme
+// mldsa65 is ML-DSA-65 (FIPS 204, NIST security level 3), from the standard library's crypto/mldsa:
+// one of the two components of the network's composite scheme (composite.go, network.go), never a
+// scheme of its own on the network. A private key is stored as its 32-byte seed. A public key is 1952
+// bytes and a signature 3309 bytes. The type is unexported, so no package outside signing can name it.
+type mldsa65 struct{} // implements component
 
 // Go has no implements keyword: a type implements an interface by having its methods. This line is
-// the nearest thing to one. It does not build unless mldsa65 has every method of Scheme, with the
+// the nearest thing to one. It does not build unless mldsa65 has every method of component, with the
 // same signature, so the comment above can never go stale. The underscore discards the value.
-var _ Scheme = mldsa65{}
-
-// NetworkScheme is the network's signature scheme, and the one place that chooses it. To change the
-// scheme, replace the files named mldsa65*.go with files that implement Scheme and define
-// NetworkScheme, then start a new network (README, Cryptographic agility).
-func NetworkScheme() Scheme { return mldsa65{} }
+var _ component = mldsa65{}
 
 func (mldsa65) Name() string { return "ML-DSA-65" }
 
 func (mldsa65) SignatureSize() int { return mldsa.MLDSA65SignatureSize }
+
+func (mldsa65) PublicKeySize() int { return mldsa.MLDSA65PublicKeySize }
+
+func (mldsa65) privateKeySize() int { return mldsa.PrivateKeySize }
 
 // ValidatePublicKey refuses a key of any size but 1952 bytes, and the most degenerate of the weak keys
 // anyone can sign under: those whose t1, the key's last 1920 bytes, has every coefficient 0 or 1023.

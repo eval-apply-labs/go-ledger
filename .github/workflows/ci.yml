@@ -9,8 +9,8 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: build · vet · gofmt · test -race
+  check:
+    name: build · vet · gofmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +40,26 @@ jobs:
           go vet ./...
           go vet -C ui ./...
 
+  # The race-detector suite runs as three jobs side by side, each on a runner of its own: node,
+  # consensus, and every other package with the wallet. With signatures of three schemes (20 KB, about
+  # 25 ms to sign on four cores), node and consensus each take most of a 4-CPU runner for 6 to 8
+  # minutes, and on one runner together with the rest they took 14, while the node tests' consensus
+  # timers ran short of CPU and two of them missed their deadlines; apart, every package passed.
+  # -timeout 30m leaves room over go test's default of 10 minutes, which node came within 2.5 of.
+  test:
+    name: test -race (${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [node, consensus, rest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+
       - name: test -race
         env:
           # Shared runners execute the timing-sensitive chaos/gossip schedules up to ~10x slower
@@ -47,6 +67,15 @@ jobs:
           # Stretch those tests' real-time deadlines here instead of loosening them for everyone —
           # see testTimeSlack in node/sync_test.go.
           GOLEDGER_CHAOS_SLACK: 4
+          PART: ${{ matrix.part }}
         run: |
-          go test -race ./...
-          go test -C ui -race ./...
+          module=$(go list -m)
+          case "$PART" in
+            node|consensus)
+              go test -race -timeout 30m "$module/$PART"
+              ;;
+            rest)
+              go test -race -timeout 30m $(go list ./... | grep -vxE "$module/(node|consensus)")
+              go test -C ui -race -timeout 30m ./...
+              ;;
+          esac

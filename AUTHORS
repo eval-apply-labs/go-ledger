@@ -19,3 +19,15 @@ originate in the upstream project:
 The Go re-implementation, its hardening (see findings.md), the adversarial
 test harness, the wallet/admin UI module, and the documentation in this
 repository.
+
+## Third-party code
+
+The network's third signature scheme, SLH-DSA-SHAKE-128f, is code copied into signing/internal from
+Cloudflare's circl library, under its BSD 3-Clause licence, which the copy keeps (see
+signing/internal/README.md for the commit, the licence and what changed):
+
+  circl: Cloudflare, Inc. (sign/slhdsa)
+  https://github.com/cloudflare/circl
+
+  Keccak, from golang.org/x/crypto/sha3 as circl copied it: The Go Authors (internal/sha3)
+  https://go.googlesource.com/crypto

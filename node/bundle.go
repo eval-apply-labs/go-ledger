@@ -25,11 +25,13 @@ import (
 // ExportBundle) and imports one (POST /hdls/bundle, ImportBundle).
 
 // The bounds of a bundle: MaxBundleBytes is the most an export writes and the import route reads, and
-// MaxPublicBundleBytes the most the public folder's hdls/bundle holds (spec §7.7). A vote is about 4.7 KB
-// of JSON, and a proposal with its block up to 2 MiB.
-const (
-	MaxBundleBytes       = 64 << 20
-	MaxPublicBundleBytes = 8 << 20
+// MaxPublicBundleBytes the most the public folder's hdls/bundle holds (spec §7.7). A vote is a signature
+// and a few hundred bytes of JSON (about 27.6 KB with the composite of three schemes), and a proposal
+// with its block up to ledger.MaxProposalBytes. So both follow the proposal's bound, at the ratios they
+// had to it with ML-DSA-65 alone, 64 and 8 MiB to 2: 256 and 32 MiB with the composite.
+var (
+	MaxBundleBytes       = int(32 * ledger.MaxProposalBytes)
+	MaxPublicBundleBytes = int(4 * ledger.MaxProposalBytes)
 )
 
 // BundleVersion is the version of the bundle format, which a header names. An import takes no other.
@@ -249,5 +251,5 @@ func messageOf(bundleLine BundleLine) (Message, bool) {
 	default:
 		return Message{}, false
 	}
-	return message, len(bundleLine.Body) <= maxBytes && json.Unmarshal(bundleLine.Body, destination) == nil
+	return message, int64(len(bundleLine.Body)) <= maxBytes && json.Unmarshal(bundleLine.Body, destination) == nil
 }

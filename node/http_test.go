@@ -471,9 +471,11 @@ func TestCertificateRefusalAnswers409(t *testing.T) {
 	}
 }
 
-// The proposal route decodes up to 2 MiB (spec 4.11): a block's content takes up to 768 KiB, and its
-// evidence and a governance certificate come on top. Every other route keeps 1 MiB.
-func TestProposalRouteTakesTwoMebibytes(t *testing.T) {
+// The proposal route decodes up to maxProposalBytes (spec 4.11): a block's content takes up to 768
+// KiB, and its evidence and a governance certificate come on top. Every other route keeps maxBodyBytes.
+// Both follow the network's signature size: 8 and 6 MiB with the composite of three schemes (2 and 1
+// MiB with ML-DSA-65 alone).
+func TestProposalRouteTakesMoreThanTheOtherRoutes(t *testing.T) {
 	node := New(testConfig(staticChain("validator"), "validator", testGenesis([]ledger.Account{testAccount("validator", "100")}, time.Second, 0)), NewHTTPTransport(nil))
 	handler := NewServer(node).Handler()
 	post := func(path string, body any) int {
@@ -486,14 +488,18 @@ func TestProposalRouteTakesTwoMebibytes(t *testing.T) {
 		payment := ledger.Payment{From: "validator", To: "validator", Amount: rational("1"), Comment: strings.Repeat("x", commentBytes)}
 		return ProposalMessage{Block: ledger.Block{Content: ledger.BlockContent{Payments: []ledger.Payment{payment}}}}
 	}
-	if code := post("/hdls/proposal", proposalOfSize(3<<19)); code != http.StatusAccepted {
-		t.Errorf("a 1.5 MiB proposal was answered %d, want 202", code)
+	if maxProposalBytes-maxBodyBytes < 1<<20 {
+		t.Fatalf("premise: the proposal bound, %d, is a MiB or more above every other route's, %d", maxProposalBytes, maxBodyBytes)
 	}
-	if code := post("/hdls/proposal", proposalOfSize(5<<19)); code != http.StatusBadRequest {
-		t.Errorf("a 2.5 MiB proposal was answered %d, want 400", code)
+	between := int(maxBodyBytes + 1<<19) // half a MiB over every other route's bound, and under the proposal's
+	if code := post("/hdls/proposal", proposalOfSize(between)); code != http.StatusAccepted {
+		t.Errorf("a %d-byte proposal was answered %d, want 202", between, code)
 	}
-	if code := post("/hdls/payment", proposalOfSize(3 << 19).Block.Content.Payments[0]); code != http.StatusBadRequest {
-		t.Errorf("a 1.5 MiB payment was answered %d, want 400", code)
+	if code := post("/hdls/proposal", proposalOfSize(int(maxProposalBytes+1<<19))); code != http.StatusBadRequest {
+		t.Errorf("a proposal half a MiB over the bound was answered %d, want 400", code)
+	}
+	if code := post("/hdls/payment", proposalOfSize(between).Block.Content.Payments[0]); code != http.StatusBadRequest {
+		t.Errorf("a %d-byte payment was answered %d, want 400", between, code)
 	}
 }
 

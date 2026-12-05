@@ -928,8 +928,8 @@ func (node *Node) holdsVote(vote consensus.Vote) bool {
 // the whole round timing out to nil. Only the current round's is worth re-flooding (it is the large
 // message; older rounds are already being skipped past). It is a costly part of a tick, as is the last
 // decided proposal: the whole block goes to every peer, and each receiver reads and decodes it
-// (Server.handleProposal, up to 2 MiB) before onProposal finds the round's proposal held and drops the
-// copy.
+// (Server.handleProposal, up to maxProposalBytes) before onProposal finds the round's proposal held
+// and drops the copy.
 func (node *Node) reGossip() {
 	if node.driver == nil {
 		return

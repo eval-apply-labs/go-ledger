@@ -273,7 +273,7 @@ name is the SHA-256 of the key's bytes (the base64 key decoded), in lowercase he
 names it in `NextValidatorsHash`, in lowercase hex. `Validators` is the set, in name order, with
 each member's key and its power at that height. A line is listed only when the names or keys change.
 It is an index: a walker checks each line against the record entries, so a wrong line costs it a
-fetch. With ML-DSA-65 a line is about 2.7 KB per validator: about 56 KB with 21 banks, and at most
+fetch. With the composite scheme of three a line is about 2.7 KB per validator: about 56 KB with 21 banks, and at most
 100 lines, about 5.6 MB, which the engine writes again only when a frame starts. Only the public
 face serves it, with the record unit files the walk reads beside it. The gossip port serves
 neither, and the operator port no frames, and the record only as `/hdls/record?from=`, which the
@@ -428,7 +428,8 @@ Authorization: HDLS-HMAC <client> <lowercase hex of HMAC-SHA256(client secret, b
   a message's signed fields, never raw bytes. The signer checks them against the domain's layout,
   then builds the preimage itself, for its own network, and signs it. It reads at most 2 MiB.
 - **The answer** is `200` with `{"signature": "<base64>"}`. A request for a slot already signed with
-  the same fields gets the same signature again: ML-DSA-65 signs deterministically. Every client
+  the same fields gets the same signature again: all three parts of the scheme, ML-DSA-65, Ed25519
+  and SLH-DSA, sign deterministically. Every client
   checks the signature under the bank's public key before it uses it, as the engine and the wallet
   do.
 - **A refusal** is plain text, the reason:

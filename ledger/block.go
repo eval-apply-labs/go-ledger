@@ -29,10 +29,10 @@ func WithinMessageBound(maxBytes int64, message any) bool {
 }
 
 // maxBlockContentBytes bounds the serialized freezes, name requests, payments and updates an honest
-// proposer puts in one block: well under the 2 MiB every peer decodes a proposal under, leaving room
-// for the envelope, the evidence and a governance certificate. It is proposer policy, not a validity
-// rule (ApplyBlock accepts any block that applies), and a constant: a governed bound would change the
-// parameter digest.
+// proposer puts in one block: well under the MaxProposalBytes every peer decodes a proposal under,
+// leaving room for the envelope, the evidence and a governance certificate. It is proposer policy, not
+// a validity rule (ApplyBlock accepts any block that applies), and a constant: a governed bound would
+// change the parameter digest.
 const maxBlockContentBytes = 768 << 10
 
 // serializedSize is the length of a message's JSON form, the bytes it takes up in a proposal.

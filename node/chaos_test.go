@@ -330,11 +330,12 @@ func TestChaosLossDupReorderKeepsAgreementAndProgress(t *testing.T) {
 	}()
 
 	start := cluster.maxHeight()
-	time.Sleep(4 * time.Second)
+	time.Sleep(4 * time.Second * testTimeSlack)
 	close(stopTraffic)
 
 	// A generous floor: the point is that sustained loss/dup/reorder SLOWS but does not stop
 	// consensus (growing-timeout round retries add real variance), not a precise throughput number.
+	// The window is stretched by testTimeSlack as the deadlines are, for the same starved runners.
 	if got := cluster.maxHeight(); got < start+6 {
 		t.Fatalf("under 12%% loss+dup+reorder the network should still commit steadily: went %d -> %d", start, got)
 	}

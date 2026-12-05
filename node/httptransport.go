@@ -377,7 +377,7 @@ func (server *Server) handleExportBundle(responseWriter http.ResponseWriter, req
 // reads the whole bundle before it takes a line, so the server's read deadline bounds the upload only,
 // not the import's work.
 func (server *Server) handleImportBundle(responseWriter http.ResponseWriter, request *http.Request) {
-	bundle, err := io.ReadAll(http.MaxBytesReader(responseWriter, request.Body, MaxBundleBytes))
+	bundle, err := io.ReadAll(http.MaxBytesReader(responseWriter, request.Body, int64(MaxBundleBytes)))
 	if err != nil {
 		http.Error(responseWriter, "the bundle could not be read: it is larger than 64 MiB, or its upload was cut short", http.StatusBadRequest)
 		return
@@ -601,9 +601,11 @@ func recordFrom(responseWriter http.ResponseWriter, request *http.Request) (int6
 // JSON), except a proposal's, which maxProposalBytes bounds: a block's content takes up to 768 KiB, and
 // its evidence and a governance certificate come on top (spec 4.11). It is ledger.MaxMessageBytesLimit,
 // the most a vote can set MaxMessageBytes to, so a message the parameters allow always fits a body.
-const (
+// Both follow the network's signature size (ledger.MaxProposalBytes): 1 and 2 MiB with ML-DSA-65
+// alone, 6 and 8 MiB with the composite of three schemes.
+var (
 	maxBodyBytes     = ledger.MaxMessageBytesLimit
-	maxProposalBytes = 2 << 20
+	maxProposalBytes = ledger.MaxProposalBytes
 )
 
 // decode reads a POST body of at most maxBytes, and of no more values than its bytes allow (BoundedJSON),

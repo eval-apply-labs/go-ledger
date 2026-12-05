@@ -18,25 +18,29 @@ import (
 // parsing and verification over raw bytes. A Scheme does not sign; the PrivateKey it parses does.
 // Domain separation and canonical encoding are one layer up: LocalSigner.Sign gives its key only a
 // domain preimage, and Verify rebuilds one for the Scheme. The rest of the code knows the network's
-// scheme only through this interface and NetworkScheme, so changing the scheme is replacing the files
-// that implement it (README, Cryptographic agility). In tests it is also implemented by wrappers of the
-// network's scheme that replace one method: countingScheme (consensus and node tests), brokenScheme
-// (consensus), verificationCounter (ledger), keyRefusingScheme (signing) and crashingScheme
-// (cmd/signer).
+// scheme only through this interface and NetworkScheme, so changing the scheme is changing network.go
+// or replacing the files that implement it (README, Cryptographic agility). In tests it is also
+// implemented by wrappers of the network's scheme that replace one method: countingScheme (consensus
+// and node tests), brokenScheme (consensus), verificationCounter (ledger), keyRefusingScheme (signing)
+// and crashingScheme (cmd/signer).
 //
 // A scheme's methods, and those of the keys it parses, must be safe to call from many goroutines at
 // once: the node signs receipts on its HTTP handlers while its loop signs votes. A public key must have
 // one byte encoding: the ledger tells keys apart by their bytes, so ValidatePublicKey, and so Verify,
 // must refuse any other encoding of a key. The byte bounds set elsewhere assume keys and signatures of
-// a few kilobytes: ledger.MaxMessageBytesLimit (1 MiB, which a ⅔ certificate, one signature per
-// validator, must fit), the node's 2 MiB proposal bound, the ledger's 768 KiB of block content per
-// block and node.MaxCheckpointBytes (64 MiB). A scheme with much larger ones needs them rechecked.
-type Scheme interface { // implemented by mldsa65 (mldsa65.go), the network's one scheme
-	// Name names the scheme in messages, such as "ML-DSA-65".
+// a few kilobytes, or tens: ledger.MaxMessageBytesLimit, which a ⅔ certificate, one signature per
+// validator, must fit, and ledger.MaxProposalBytes follow the signature and key sizes (6 and 8 MiB with
+// the network's scheme); the ledger's 768 KiB of block content per block and node.MaxCheckpointBytes
+// (64 MiB) do not. A scheme with much larger ones needs those two rechecked.
+type Scheme interface { // implemented by *composite (composite.go), mldsa65, ed25519Scheme, slhdsaShake128f
+	// Name names the scheme in messages, such as "ML-DSA-65+Ed25519".
 	Name() string
 	// SignatureSize is the size in bytes of every signature. The shape checks refuse a signature of
 	// any other size before it is checked.
 	SignatureSize() int
+	// PublicKeySize is the size in bytes of every public key. The byte bounds that must fit keys, such
+	// as ledger.MaxMessageBytesLimit, follow it.
+	PublicKeySize() int
 	// ValidatePublicKey returns nil for a public key the scheme accepts: of the right size, decodable,
 	// and not degenerate, such as a weak key or another encoding of a key, as the scheme defines them.
 	// Otherwise its error says why. Verify refuses every key ValidatePublicKey refuses. It must not
@@ -59,7 +63,7 @@ type Scheme interface { // implemented by mldsa65 (mldsa65.go), the network's on
 // PrivateKey is a private key that ParsePrivateKey read. In tests it is also implemented by
 // brokenKey (consensus), a key that cannot sign, and crashingKey (cmd/signer), one that crashes the
 // program when it signs.
-type PrivateKey interface { // implemented by mldsa65Key (mldsa65.go)
+type PrivateKey interface { // implemented by compositeKey, mldsa65Key, ed25519Key and slhdsaKey
 	// PublicKey returns the public key that verifies this key's signatures.
 	PublicKey() []byte
 	// Sign returns a signature over message. It must be deterministic, one key and one message giving
@@ -71,6 +75,11 @@ type PrivateKey interface { // implemented by mldsa65Key (mldsa65.go)
 // refuse any other length before a signature is checked.
 func SignatureBase64Length(scheme Scheme) int {
 	return base64.StdEncoding.EncodedLen(scheme.SignatureSize())
+}
+
+// PublicKeyBase64Length is the length, in standard base64, of a public key of scheme.
+func PublicKeyBase64Length(scheme Scheme) int {
+	return base64.StdEncoding.EncodedLen(scheme.PublicKeySize())
 }
 
 // ValidatePublicKeyBase64 returns nil for a public key of scheme in its one spelling: the canonical

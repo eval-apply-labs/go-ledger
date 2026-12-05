@@ -75,11 +75,12 @@ The wallet keeps three files side by side. Back them up and restore them togethe
 
 - **`wallet.json`, the key file.** For a bank's wallet that signs through its signer, the bank's
   public key only, `{"publicKey": "<base64>"}` (below). Otherwise `publicKey`, the key the seed
-  derives, and the 32-byte seed:
+  derives, and the private key, the three schemes' seeds (112 bytes):
   `privateKey` in plain base64, or `encryptedPrivateKey`, sealed with a passphrase (PBKDF2-HMAC-SHA256
   and AES-256-GCM, mode `0600`). On load the wallet derives the key from the seed and refuses a file
-  whose `publicKey` differs. A file whose private key is not a 32-byte seed belongs to an earlier
-  network: make a new wallet. To use a pair from `keygen` (a bank's, or a genesis account's), write
+  whose `publicKey` differs. A file whose private key is not 112 bytes, such as the 32-byte seed of
+  the ML-DSA-65 network or the 64 bytes of the two-scheme composite, belongs to an earlier network:
+  make a new wallet. To use a pair from `keygen` (a bank's, or a genesis account's), write
   the file before the wallet's first start with the two values `keygen` printed, as
   `{"publicKey": "…", "privateKey": "…"}`. The wallet seals it at the first start that has a
   passphrase (see [operating-a-network.md](../docs/operating-a-network.md#generate-keys)).
@@ -87,7 +88,7 @@ The wallet keeps three files side by side. Back them up and restore them togethe
   name, key and power:
 
   ```json
-  {"networkId": "village/f41a2488…", "validators": [{"Name": "bank-a", "PublicKey": "<2604>", "Power": 1}]}
+  {"networkId": "village/f41a2488…", "validators": [{"Name": "bank-a", "PublicKey": "<2688>", "Power": 1}]}
   ```
 
   If the file is absent, the wallet pins on first use, when a page first reads a state, not at

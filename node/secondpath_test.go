@@ -143,8 +143,8 @@ func TestPublicBundlesArePulledOnlyWhileTheRunningHeightIsStuck(t *testing.T) {
 // folder's hdls/bundle, hdls/status and hdls/checkpoint, as a fetcher would. The server's URL is the
 // validator's public address in the genesis, so the servers start first. They listen on 127.0.0.1, which
 // a node refuses to fetch from unless its config lets it (allowLoopbackPublicAddresses). The caller opens
-// each node with a transport that delivers nothing. The timings are the second path test's (see
-// TestValidatorsWhoseGossipFailsCommitByPullingPublicBundles).
+// each node with a transport that delivers nothing. The timings are the second path test's, stretched by
+// testTimeSlack (see TestValidatorsWhoseGossipFailsCommitByPullingPublicBundles).
 func secondPathConfigs(t *testing.T) []Config {
 	t.Helper()
 	names := validatorNames(4)
@@ -168,12 +168,12 @@ func secondPathConfigs(t *testing.T) []Config {
 		account.PublicAddress = publicFace.URL
 		accounts = append(accounts, account)
 	}
-	genesis := testGenesis(accounts, 100*time.Millisecond, 0)
+	genesis := testGenesis(accounts, 100*time.Millisecond*testTimeSlack, 0)
 	var configs []Config
 	for i, name := range names {
 		config := testConfig(staticChain(names...), name, genesis)
 		config.PublicPath = publicPaths[i]
-		config.MinimumStepTimeout = 2 * time.Second
+		config.MinimumStepTimeout = 2 * time.Second * testTimeSlack
 		config.idleHeartbeat = time.Millisecond
 		config.allowLoopbackPublicAddresses = true
 		configs = append(configs, config)
@@ -195,6 +195,12 @@ func secondPathConfigs(t *testing.T) []Config {
 // public bundle at a tick takes about as long as a tick, can take seconds. An idle heartbeat of a
 // millisecond keeps every node busy (see runPigeonNetwork), so the chain goes on past block 1, which
 // commits with no work, and each height is stuck, and pulled, anew.
+//
+// The step timeout and the switch are multiplied by testTimeSlack, as the deadlines are. Under the race
+// detector, which checks every byte the JSON code reads, the bundles, with signatures of 27 KB in
+// base64, outlast steps of 100 ms: measured, the nodes did not commit 3 heights in 80 s, the deadline
+// stretched 4 times, and did in 5 s with the JSON code left unchecked; stretched with the deadlines,
+// the timings keep their ratios, and the nodes commit.
 func TestValidatorsWhoseGossipFailsCommitByPullingPublicBundles(t *testing.T) {
 	const heights = 3
 	var nodes []*Node

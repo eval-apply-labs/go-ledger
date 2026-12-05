@@ -107,6 +107,40 @@ is the honest remaining work, roughly by priority.
       TLSA records in the zone at all is an open question for the owner: a record under
       `_443._tcp.<name>.<zone>` speaks for that host name, whose address records are the name's IP
       addresses, a validator's gossip addresses, not necessarily its web server's.
+- [ ] **A proposer flooding its own round.** `onProposal` checks a proposal's signature (step 5 of
+      spec 4.11) before its block hash (step 6), so only the round's proposer, with its own key, can
+      make a node hash a block. But that proposer can re-send its genuine signature with a body it
+      did not sign, again and again. Such a copy is not authentic, so it does not count towards
+      `maxInvalidProposals`: if it did, anyone replaying the signature could close the round on the
+      genuine proposal. Each copy costs a node the signature check, 5.7 ms with the composite, and
+      the block hash. On the development machine `ledger.BlockHash` takes about 0.01 ms for a block
+      of one payment, 90 ms for the largest honest block the bounds allow, and 610 ms for a hostile
+      8 MiB body: one payment whose comment is all `<`, which `ContentHash`'s JSON writes as six bytes
+      each. `TestProposalLabelledWithOldHeightCannotReplayPayments` re-sends such a copy every 50 ms;
+      at every 5 ms the honest messages queued behind the copies and the height took 16 to 61 s.
+      Checking the hash first was measured and turned down on 2026-12-05: any gossip peer could then
+      cost a node the hostile hash under a made-up signature. Candidate fixes:
+      - remember the signature verified for each round, so a re-sent copy costs only its body's hash;
+      - make a block whose content marshals past `MaxProposalBytes` invalid, and stop marshalling
+        there, so the hostile hash costs about 0.1 s. No honest proposer's block comes near that,
+        but today the content bound is proposer policy, not a validity rule, so this one changes
+        consensus.
+- [ ] **The wallet's link to its bank's web server rests on a classical TLS key.** The ledger's
+      signatures need ML-DSA-65 and SLH-DSA both broken, but a wallet reaches its bank's web server
+      over TLS. It checks the server's key against the hashes the bank lists on chain
+      (`ui/tlspin.go`), or, before it has verified a state, by certificate authority. Those keys, and
+      the authorities', are ECDSA, RSA or Ed25519 today. So whoever breaks elliptic curves or RSA (a
+      large quantum computer, or an ordinary one if P = BQP and the algorithm is practical) can pose
+      as the web server. It still cannot sign a payment, or make the wallet believe a state its pin
+      did not sign. But it can drop the wallet's payments, withhold newer states, and, at a first use
+      without a `.trust` file, pin the wallet to a network of its own. Candidate fixes:
+      - the web server proves itself with a key of the network's scheme (the bank's, or one the bank
+        signs), over a value exported from the TLS session (RFC 8446, section 7.5), so the TLS key
+        stops mattering;
+      - post-quantum TLS certificates, once TLS stacks and CDNs take them.
+
+      Secrecy is a separate question: Go's TLS client offers the hybrid post-quantum key exchange
+      X25519MLKEM768 by default, and gets it where the server supports it.
 
 ## Follow-ups from the external review (2026-08-02, see `review/` and `findings.md`)
 
@@ -129,6 +163,10 @@ is the honest remaining work, roughly by priority.
       NFS caveat at `saveSnapshot`; the fresh-accumulator note on `ValidatorRule.SetFor`.
 - [x] **CI: chaos-test deadline slack.** `GOLEDGER_CHAOS_SLACK` stretches the integration tests'
       deadlines (`testTimeSlack` in `node/sync_test.go`); CI sets it to 4.
+- [x] **CI: the race suite in three jobs.** With the three-scheme composite, `node` and `consensus`
+      each take a 4-CPU runner for 6 to 8 minutes under `-race`; CI runs them and the rest side by
+      side, with `-timeout 30m`. The slack also stretches the second-path tests' consensus timers and
+      the chaos test's 4 s window, which it did not.
 
 Earlier deferrals (tracked in `findings.md`): the height in `LedgerState` (#7) and `ApplyBlock`
 returning a reason instead of a bool (#26) are done in Phase 2. Rate limiting and authentication on
@@ -194,9 +232,17 @@ no TLS: every message on it is signed, and nothing on it is secret.
       round's proposal every `stepTimeoutMs` in force (`Node.reGossipLoop`), so a merged partition
       re-exchanges what each side held. Tests: `TestChaos2x2PartitionFreezesThenRecovers`,
       `TestChaosLostProposalRecoversViaReGossip`. An idle node re-gossips nothing.
-- [x] **Post-quantum signing.** ML-DSA-65 from Go's `crypto/mldsa` is the only scheme since the
+- [x] **Post-quantum signing.** ML-DSA-65 from Go's `crypto/mldsa` was the only scheme since the
       Phase 2 genesis. Changing the scheme again means a new genesis (see
       [`docs/operating-a-network.md`](docs/operating-a-network.md#starting-a-new-network)).
+- [x] **No two broken schemes forge a signature.** The scheme is the composite of ML-DSA-65, Ed25519
+      and SLH-DSA-SHAKE-128f (`signing/composite.go`): every signature needs all three, so a break of
+      lattices, of elliptic curves, or of Go's crypto packages forges nothing. SLH-DSA is a copy of
+      circl's (`signing/internal/`), checked against NIST's vectors, and the byte bounds follow the
+      signature size (`ledger.CertificateCapacity`). Tests: `TestCompositeStandsWhileAnyTwoComponentsAreBroken`,
+      `TestTheBoundsFitACertificateOfCertificateCapacity`. Needs a new genesis.
+- [ ] Take Go's own SLH-DSA once the standard library has one, as a check on the copy, or in its place
+      if the copy's independence from Go's crypto packages matters less than tracking upstream.
 - [x] **Consensus-state write-ahead log**, done as the sign log (`<snapshotPath>.votes`): each own
       vote and proposal is on disk before it is counted or sent, and a restart resumes from it.
 - [ ] Targeted "whisper" relay: gossip floods every peer. A point-to-point relay would use less

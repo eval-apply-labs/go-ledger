@@ -4,6 +4,12 @@ The proof that the network's signature scheme is the files `signing/mldsa65*.go`
 `run.sh` exports the repository's HEAD, deletes those three files, puts another scheme's files in
 their place, and runs gofmt, vet, build and the tests of both modules. Nothing else is changed.
 
+Since the composite of ML-DSA-65 and Ed25519 became the network's scheme, the scheme is the files
+`signing/network.go`, `composite*.go`, `mldsa65*.go`, `ed25519*.go` and `slhdsa*.go` (with the copied
+code in `signing/internal/`, which a drop-in leaves unused), and `run.sh` deletes all of them before it
+puts a drop-in in their place. `ed25519.go` here is now the composite's Ed25519
+component, `signing/ed25519.go`, with its sizes added; its tests are `signing/ed25519_test.go`.
+
 - `ed25519.go` and `ed25519_test.go`: Ed25519 from `crypto/ed25519`, smaller and faster than
   ML-DSA-65 (a 32-byte key, a 64-byte signature). Its `ValidatePublicKey` refuses what
   `crypto/ed25519` alone accepts: a y coordinate of p = 2^255 - 19 or above, which is a second

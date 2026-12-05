@@ -10,56 +10,82 @@ sign log that keeps a node from signing twice, what a double-sign costs, and the
 clients, its rules, its two logs, and what a break-in on each machine gets. How to run a signer is
 in [operating-a-network.md](operating-a-network.md#running-a-signer).
 
-## The scheme: ML-DSA-65
+## The scheme: ML-DSA-65, Ed25519 and SLH-DSA, together
 
-The network has one signature scheme, ML-DSA-65 (FIPS 204), from Go's standard library
-(`crypto/mldsa`). The code is `signing/mldsa65.go`. `signing.NetworkScheme()` is the one place that
-chooses it, and no code outside `signing/mldsa65*.go` names ML-DSA; comments elsewhere give its sizes
-only as the example.
+The network has one signature scheme, the composite of three: ML-DSA-65 (FIPS 204, Go's
+`crypto/mldsa`), Ed25519 (RFC 8032, Go's `crypto/ed25519`) and SLH-DSA-SHAKE-128f (FIPS 205, a copy of
+Cloudflare's circl in `signing/internal/`, which uses nothing from Go's crypto packages). Every key
+holds a key of each, every signature holds a signature by each, and a signature verifies only if all
+three do. So a forger must break all three: lattice problems, which ML-DSA rests on; elliptic curves,
+which Ed25519 rests on and a quantum computer would break; and SHAKE256, the hash SLH-DSA rests on
+alone. A flaw in Go's crypto packages reaches the first two, not the copy. While any one holds, no one
+signs for a name without its key. `signing.NetworkScheme()` (`signing/network.go`) is the one place
+that chooses it. The composite is `signing/composite.go`, and combines any schemes of fixed sizes; its
+components are `signing/mldsa65.go`, `signing/ed25519.go` and `signing/slhdsa.go`. No code outside
+these files names a scheme; comments elsewhere give their sizes only as the example.
 
 | Item | Raw size | In base64 |
 |---|---|---|
-| public key | 1952 bytes | 2604 characters |
-| signature | 3309 bytes | 4412 characters |
-| private key, stored as the 32-byte seed the key derives from | 32 bytes | 44 characters |
+| public key: the ML-DSA-65 key (1952 bytes), the Ed25519 key (32), the SLH-DSA key (32) | 2016 bytes | 2688 characters |
+| signature: the ML-DSA-65 signature (3309 bytes), the Ed25519 signature (64), the SLH-DSA signature (17088) | 20461 bytes | 27284 characters |
+| private key, stored as the ML-DSA-65 seed (32 bytes), the Ed25519 seed (32) and the SLH-DSA seeds (3 × 16), each drawn apart | 112 bytes | 152 characters |
 
-- **Signing is deterministic** (`SignDeterministic`, no context string). The consensus driver needs a
-  signature to be a function of what is signed. So every relayed copy of a vote is the same bytes,
-  and a node drops a copy of a vote it holds before any check.
-- **Verification refuses a wrong size first.** `mldsa65.Verify` refuses a key or a signature of any
-  other size before any work, and never panics. Anyone can send a node a signature to check.
+- **Every part signs a labelled message.** Each scheme signs not the preimage itself but the label,
+  the tag `hypernode/composite-signature/v1` and the composite's name
+  `ML-DSA-65+Ed25519+SLH-DSA-SHAKE-128f`, each length-prefixed, then the preimage. A part cut out of a
+  composite signature is then no signature under its scheme alone, and a signature that one of the
+  three keys made elsewhere cannot pass as a part. Each scheme hashes what it signs with its own hash
+  (ML-DSA with Go's SHAKE256, Ed25519 with SHA-512, SLH-DSA with the copy's SHAKE256).
+- **Signing is deterministic** (ML-DSA-65's `SignDeterministic`, no context string; Ed25519 is
+  deterministic; SLH-DSA's deterministic variant, whose randomizer is PK.seed, with an empty context). The consensus driver needs a signature to be a function of what is signed. So
+  every relayed copy of a vote is the same bytes, and a node drops a copy of a vote it holds before
+  any check.
+- **Verification refuses a wrong size first.** The composite refuses a key or a signature of any
+  other size before any work, and never panics. Anyone can send a node a signature to check. It then
+  checks the ML-DSA-65 part, the Ed25519 part, then the SLH-DSA part, and stops at the first that
+  fails.
 - **One spelling per key.** Keys and signatures travel as standard base64. Only the canonical
   spelling verifies (`signing.CanonicalBase64`), because the ledger compares keys as strings.
 - **Every key that enters is one the scheme accepts.** `Scheme.ValidatePublicKey` refuses a key of
-  the wrong size, one that does not decode, and a degenerate one, as the scheme defines it: a weak
-  key it refuses, or a second encoding of a key. `Verify` refuses every key it refuses.
+  the wrong size, and the composite's refuses a key any of whose parts its scheme refuses, with that
+  scheme's reason. `Verify` refuses every key it refuses.
   `signing.ValidatePublicKeyBase64` checks the canonical spelling, then asks the scheme, and every key
   that enters goes through it: a genesis account's, the node config's, a key typed in the wallet, and
   the new key of a name request or a ⅔ name action. The genesis, the config and the wallet show the
-  scheme's reason. ML-DSA-65 has no second encoding of a key, but it has weak keys, under which a
-  signature with z = 0 and no hint verifies with no private key, and `crypto/mldsa`, like FIPS 204,
-  accepts them all. `mldsa65.ValidatePublicKey` refuses the most degenerate: a key whose t1 has every
-  coefficient 0 or 1023, under which anyone can sign every message, as
-  `TestMLDSA65RefusesKeysAnyoneCanSignUnder` shows by forging a signature under each kind. It is a
-  sanity check, not a guarantee. Other keys with small t1 coefficients let anyone sign many messages
-  or all of them (one coefficient of 1 and the rest 0, or every coefficient 1: all 100 messages
-  tried; every coefficient 2: about 80), and the scheme takes them, as the same test records. No short
-  check covers that family, since whether the forgery works depends on the message; a key's holder
-  can let anyone sign anyway, by publishing its seed; and honest key generation does not make such
-  keys. Ed25519 has both weak keys and second encodings, the points of small order and the y
-  coordinates of p or above, and an Ed25519 scheme refuses them
-  (`review/_evidence_phase2/scheme-drop-in/ed25519.go`).
+  scheme's reason. Two of the parts have their own degenerate keys:
+  - ML-DSA-65 has no second encoding of a key, but it has weak keys, under which a signature with
+    z = 0 and no hint verifies with no private key, and `crypto/mldsa`, like FIPS 204, accepts them
+    all. `mldsa65.ValidatePublicKey` refuses the most degenerate: a key whose t1 has every
+    coefficient 0 or 1023, under which anyone can sign every message, as
+    `TestMLDSA65RefusesKeysAnyoneCanSignUnder` shows by forging a signature under each kind. It is a
+    sanity check, not a guarantee. Other keys with small t1 coefficients let anyone sign many
+    messages or all of them (one coefficient of 1 and the rest 0, or every coefficient 1: all 100
+    messages tried; every coefficient 2: about 80), and the scheme takes them, as the same test
+    records. No short check covers that family, since whether the forgery works depends on the
+    message; a key's holder can let anyone sign anyway, by publishing its seed; and honest key
+    generation does not make such keys. Under the composite, a forger also needs the other two parts.
+  - Ed25519 has both weak keys and second encodings, the points of small order and the y coordinates
+    of p or above, and `ed25519Scheme.ValidatePublicKey` refuses them, and y coordinates no point
+    has (`signing/ed25519_test.go`). `crypto/ed25519` accepts the first two.
+  - SLH-DSA has neither: every 32 bytes are one key, and a forgery under any key needs a break of its
+    hash.
 - **One implementation is a consensus rule.** Every node must accept exactly the signatures every
-  other node accepts. Every node runs the same release, built on Go's `crypto/mldsa`. A build that
-  selects the FIPS 140-3 v1.0.0 module, which lacks ML-DSA, does not compile
-  (`signing/mldsa65_fips140v1.go`).
+  other node accepts. Every node runs the same release, built on Go's `crypto/mldsa` and
+  `crypto/ed25519`, and the copy of SLH-DSA in `signing/internal/`, which passes NIST's test vectors
+  for its parameter set. A build that selects the FIPS 140-3 v1.0.0 module, which lacks ML-DSA, does not
+  compile (`signing/mldsa65_fips140v1.go`). `TestCompositeKnownAnswer` pins a key and a signature, so
+  a change to the layout or the label fails the tests.
 - **The scheme is fixed at genesis.** Changing it means a new network (see
-  [operating-a-network.md](operating-a-network.md#starting-a-new-network)), built with the scheme's
-  files replaced (README, *Cryptographic agility*).
+  [operating-a-network.md](operating-a-network.md#starting-a-new-network)), built with
+  `signing/network.go` changed or the scheme's files replaced (README, *Cryptographic agility*).
 
-Measured on the development machine: a signature takes about 0.9 ms, a verification about
-0.25 ms, and deriving a key from its seed 0.36 ms. So a signer parses the seed once
-(`Scheme.ParsePrivateKey`) and keeps the parsed key.
+Measured on the development machine, for ML-DSA-65 alone: a signature takes about 0.9 ms, a
+verification about 0.25 ms, and deriving a key from its seed 0.36 ms. So a signer parses the private
+key once (`Scheme.ParsePrivateKey`) and keeps the parsed key. The composite of three, measured on one
+machine over 32 messages, signs in about 73 ms on one core, 23 ms on four and 13 ms on eight, verifies
+in about 5.7 ms and parses a key in about 6.6 ms: nearly all of it SLH-DSA's, whose signing runs the
+Keccak permutation about a hundred thousand times, on several goroutines (`signing/internal/README.md`). Ed25519 adds about 35 µs to a signature and 0.2 ms to a verification, more than half of it
+its weak-key check, which uses `math/big`.
 
 ## What every signature binds
 
@@ -105,12 +131,12 @@ A key is the current credential of a name. The name is the identity: messages na
 and nodes look the signer's key up by name in the state. A key in the state is the current key of
 exactly one name.
 
-`keygen` prints a fresh pair: the public key, then the private key, which is the seed.
+`keygen` prints a fresh pair: the public key, then the private key, which is the three schemes' seeds.
 
 ```
 $ ./bin/keygen
-publicKey:  76kiA96VYFo6sp0MhkT+rh97sh/5hUYTEE8vSYCUhpWv/qYY…   (2604 characters)
-privateKey: 6KAw6+2LUXVFz4FVvvpX2Lx/lpKyXKfVd1+xu7aAORQ=
+publicKey:  ZipOk1BL/9y7GIsAS0ZTcEbPem1bF/6HCCiG5Zz4QRLP7u5M…   (2688 characters)
+privateKey: IxXhfSPCnlkPVD1mlNCG15KUc51SzQMB2ku9YL7bizPtsyjb…   (152 characters)
 ```
 
 Run it on the machine that will hold the key. Every key, here and in the wallet, comes from
@@ -118,8 +144,9 @@ Run it on the machine that will hold the key. Every key, here and in the wallet,
 the seed, refuses a pair that does not match, and makes one test signature
 ([operating-a-network.md](operating-a-network.md#the-node-config)). The wallet makes its own key,
 or holds a pair from `keygen` written into its key file before its first start
-([operating-a-network.md](operating-a-network.md#generate-keys)). A private key that is not a
-32-byte seed, such as an earlier network's 64-byte key, is refused.
+([operating-a-network.md](operating-a-network.md#generate-keys)). A private key that is not
+112 bytes, such as the ML-DSA-65 network's 32-byte seed or the two-scheme composite's 64 bytes, is
+refused as an earlier network's.
 
 Two more forms serve the signer:
 

@@ -61,16 +61,19 @@ and its step.
   process, or in the signer program (step 24). The key file keeps a key sealed at rest. The sign
   log, which keeps a node from signing twice, belongs to this area but lives in `node/persist.go`:
   step 14. Why: [signature.md](signature.md).
-- **Files:** `signing/scheme.go`, `signing/mldsa65.go`, `signing/domain.go`, `signing/signer.go`,
-  `signing/keyfile.go`, `signing/mldsa65_fips140v1.go`, `cmd/keygen/main.go`.
+- **Files:** `signing/scheme.go`, `signing/network.go`, `signing/composite.go`, `signing/mldsa65.go`,
+  `signing/ed25519.go`, `signing/slhdsa.go` (and the copied `signing/internal/slhdsa/` and
+  `signing/internal/keccak/`, whose README says where they come from), `signing/domain.go`, `signing/signer.go`, `signing/keyfile.go`,
+  `signing/mldsa65_fips140v1.go`, `cmd/keygen/main.go`.
 
 | Concept | Where |
 |---|---|
 | A signature scheme | `signing.Scheme` (`Name`, `SignatureSize`, `ValidatePublicKey`, `GenerateKey`, `ParsePrivateKey`, `Verify`), `signing.PrivateKey` (`PublicKey`, `Sign`) |
-| ML-DSA-65, the only scheme; no build without it | `signing.NetworkScheme`, the one place that chooses it, returns an `mldsa65` (a parsed key is an `mldsa65Key`); `signing/mldsa65_fips140v1.go` |
-| Changing the scheme | replace the files `signing/mldsa65*.go`, and the two comments in `scheme.go` that name the implementations; no other code names ML-DSA. What a scheme must do is in `Scheme`'s comment (README, *Cryptographic agility*) |
-| The keys a scheme accepts | `Scheme.ValidatePublicKey`: the size, decodable, not degenerate; `Verify` refuses every key it refuses. `mldsa65.ValidatePublicKey`: the size, and not one of the most degenerate weak keys, under which anyone can sign every message (`anyoneCanSignUnder`: every coefficient of t1 is 0 or 1023); other keys with small t1 coefficients pass, a sanity check's limit its comment explains |
-| Sizes checked before any work; deterministic signing | required by `Scheme.Verify` and `PrivateKey.Sign`; `mldsa65.Verify`; `mldsa65Key.Sign` (`SignDeterministic`, no context string) |
+| The network's scheme: ML-DSA-65, Ed25519 and SLH-DSA together; no build without ML-DSA | `signing.NetworkScheme` (`network.go`), the one place that chooses it, returns `networkScheme`, a `*composite` made by `newComposite(mldsa65{}, ed25519Scheme{}, slhdsaShake128f{})` (a parsed key is a `compositeKey`, holding an `mldsa65Key`, an `ed25519Key` and an `slhdsaKey`); `signing/mldsa65_fips140v1.go` |
+| Several schemes as one | `composite` (`composite.go`): a `component` is a `Scheme` (whose `PublicKeySize` is fixed) with a fixed `privateKeySize`; keys and signatures are the components' parts one after another (`split`); each component signs the `labelled` message (`compositeLabel`, then the composite's name, then the message); `Verify` takes a signature only if every part verifies |
+| Changing the scheme | change the line in `network.go`, or replace the files that implement `Scheme`, and the comments in `scheme.go` that name the implementations; no other code names ML-DSA, Ed25519 or SLH-DSA. What a scheme must do is in `Scheme`'s comment (README, *Cryptographic agility*) |
+| The keys a scheme accepts | `Scheme.ValidatePublicKey`: the size, decodable, not degenerate; `Verify` refuses every key it refuses. `composite.ValidatePublicKey`: the size, and each part as its component takes it. `ed25519Scheme.ValidatePublicKey`: the size, a y below p that some point has, and not a point of small order. `slhdsaShake128f.ValidatePublicKey`: the size alone, as every 32 bytes are a key. `mldsa65.ValidatePublicKey`: the size, and not one of the most degenerate weak keys, under which anyone can sign every message (`anyoneCanSignUnder`: every coefficient of t1 is 0 or 1023); other keys with small t1 coefficients pass, a sanity check's limit its comment explains |
+| Sizes checked before any work; deterministic signing | required by `Scheme.Verify` and `PrivateKey.Sign`; `composite.Verify`, `mldsa65.Verify`, `ed25519Scheme.Verify`, `slhdsaShake128f.Verify`; `compositeKey.Sign`, `mldsa65Key.Sign` (`SignDeterministic`, no context string), `ed25519Key.Sign`, `slhdsaKey.Sign` (`slhdsa.SignDeterministic`, an empty context) |
 | The purpose of a signature | `signing.Domain` and its 14 `Domain…` constants |
 | The bytes actually signed | `signing.Preimage`: the tag `hypernode/v1`, the network id, the domain, each field, each after its 4-byte length |
 | The one signing API, with no raw-bytes call | `signing.Signer`, an interface: `Sign`, `SignBase64`, `PublicKey`, `PublicKeyBase64`. `LocalSigner` holds the key in the process, made by `NewSigner`; `RemoteSigner` asks the signer program (step 24) |
@@ -82,12 +85,12 @@ and its step.
 **Go:** a name that starts with a capital letter is exported: other packages can use it. `mldsa65`
 starts with a lower-case letter, so only package `signing` can name it. An interface lists methods;
 any type that has them satisfies it, with no declaration. The code says so anyway, on the type's line
-(`type mldsa65 struct{} // implements Scheme`), and a line such as `var _ Scheme = mldsa65{}` makes
+(`type mldsa65 struct{} // implements component`), and a line such as `var _ component = mldsa65{}` makes
 the compiler check the claim: it does not build unless the type has
 every method, with the same signature. `_` discards the value. For a type whose methods take a
 pointer receiver, the line reads `var _ Transport = (*HTTPTransport)(nil)`, a nil pointer of the type.
 The interface names its implementations in turn
-(`type Scheme interface { // implemented by mldsa65`), with the test doubles in its comment. The
+(`type Scheme interface { // implemented by *composite …`), with the test doubles in its comment. The
 compiler does not check that direction: a new implementation must be added to the list by hand.
 `func (signer *LocalSigner) Sign(…)` is a method, and `signer`, its receiver, is the value it is
 called on. `*LocalSigner` is a pointer to a `LocalSigner`, so the method works on the caller's
@@ -103,9 +106,9 @@ error on purpose.
   message type lists its signed fields once: a `signFields` or `voteFields` method, or the function
   `parameterVoteFields` for a parameter change. Each signer signs them in the domain of its role; a
   name request (step 5) and a ⅔ name action (step 6) have more than one role.
-- Keys and signatures are standard base64 in one spelling, of the scheme's fixed sizes: with ML-DSA-65,
-  a public key is 1952 bytes (2604 characters), a signature 3309 (4412), a private key the 32-byte
-  seed (44). Every key that enters, from the genesis, a config, the wallet or a request, passes
+- Keys and signatures are standard base64 in one spelling, of the scheme's fixed sizes: with the
+  composite of ML-DSA-65, Ed25519 and SLH-DSA, a public key is 2016 bytes (2688 characters), a
+  signature 20461 (27284), a private key the three schemes' seeds, 112 bytes (152). Every key that enters, from the genesis, a config, the wallet or a request, passes
   `ValidatePublicKeyBase64`.
 - Signing is deterministic, and code outside `signing` signs only through a `Signer`, built for one
   network id, whether it holds the key or asks the signer for each signature.
@@ -1191,9 +1194,9 @@ gossip on their gossip ports.
 | # | Where | Hop |
 |---|---|---|
 | 1 | wallet | The form posts to `/send`: `handler.send` → `Wallet.newestVerifiedState`, `Wallet.ReviewPayment` (→ `ledger.PaymentFitsState`, `ledger.CreditFitsBalanceCap`). The page shows `bakery`'s bank of record and signs nothing. |
-| 2 | wallet | The confirm step: `handler.send` → `takeReview` (the review's number, once) → `Wallet.Send` → `verifiedState`, `signPayment` → `ReviewPayment`, `registeredName`, `nextPaymentBlockID` (from the verified state's height in progress, `State.Height + 1`), `Wallet.signer` → `ledger.SignPayment` → `LocalSigner.SignBase64` → `signBase64` → `LocalSigner.Sign` → `signing.Preimage`, `mldsa65Key.Sign`. POST `/hdls/pay` to the bank's public address. |
+| 2 | wallet | The confirm step: `handler.send` → `takeReview` (the review's number, once) → `Wallet.Send` → `verifiedState`, `signPayment` → `ReviewPayment`, `registeredName`, `nextPaymentBlockID` (from the verified state's height in progress, `State.Height + 1`), `Wallet.signer` → `ledger.SignPayment` → `LocalSigner.SignBase64` → `signBase64` → `LocalSigner.Sign` → `signing.Preimage`, `compositeKey.Sign` → `mldsa65Key.Sign`, `ed25519Key.Sign`, `slhdsaKey.Sign`. POST `/hdls/pay` to the bank's public address. |
 | 3 | the bank's fetcher | `Fetcher.ServeHTTP` → `handleSubmission` → `submissionLimit.allow`, the body read (at most 1 MiB), `engineProxy` → POST `/hdls/pay` on the engine's operator port. |
-| 4 | node, off the loop | `Server.handlePay` → `decode`, `Node.AdmitPayment` → `checkPayment` → `paymentIntakeError` (→ `ledger.PaymentFitsState`, `ledger.CreditFitsBalanceCap`), `ledger.VerifyPayment` → `signing.VerifyBase64` → `signing.Verify` → `signing.Preimage`, `mldsa65.Verify`. |
+| 4 | node, off the loop | `Server.handlePay` → `decode`, `Node.AdmitPayment` → `checkPayment` → `paymentIntakeError` (→ `ledger.PaymentFitsState`, `ledger.CreditFitsBalanceCap`), `ledger.VerifyPayment` → `signing.VerifyBase64` → `signing.Verify` → `signing.Preimage`, `composite.Verify` → `mldsa65.Verify`, `ed25519Scheme.Verify`, `slhdsaShake128f.Verify`. |
 | 5 | node, on the loop | `enqueue` → `run` → `handle` (`eventPayment`) → `admitPayment` → `paymentIntakeError` again, the payer's key unchanged, `mempool.contains`, `requests.paysFeeIn` (no fee of the payer for that block), the overdraw guard (`mempool.outgoingFor`, `requests.feesOf`, `ledger.AccountAmount`), `mempool.add`, `relay` → `HTTPTransport.Broadcast`; `wakeIfIdle` → `startHeight` if the node was idle. The verdict goes back on the `admit` channel, where `AdmitPayment` waits in `awaitAdmission`. |
 | 6 | node → wallet | `handlePay` → `ledger.SignReceipt`, through the engine's signer: with the key in the bank's signer, `RemoteSigner.Sign` → `startRequest`, `request` → POST `/sign` → the signer's `handleSign` → `sign` → `checkReceipt`, `writeAuditLine`; then the answer verified under the bank's key. The fetcher passes the answer back unchanged. `Send` checks it: `pinnedKey` for the node it names, its `PaymentID`, then `Receipt.Verify` under that key. |
 | 7 | the other nodes | `HTTPTransport.post` → each peer's first URL it connects to, on its gossip port: `allowListListener.Accept` → `allows` lets the bank's address in; `Server.GossipHandler` → `handleGossipPayment` → `AdmitPayment`, as in hops 4 and 5. |
@@ -1256,7 +1259,7 @@ a double-signer): `go test -race ./...` and `go test -C ui -race ./...`.
 
 | Package | Files and steps |
 |---|---|
-| `signing/` | scheme.go, mldsa65.go, domain.go, signer.go, keyfile.go, mldsa65_fips140v1.go: 1; remote.go: 24 |
+| `signing/` | scheme.go, network.go, composite.go, mldsa65.go, ed25519.go, slhdsa.go, internal/slhdsa, internal/keccak, domain.go, signer.go, keyfile.go, mldsa65_fips140v1.go: 1; remote.go: 24 |
 | `cmd/keygen/` | main.go: 1 |
 | `consensus/` | errors.go, validator.go, vote.go, commit.go, proposal.go, evidence.go, voteset.go: 2; driver.go: 9 |
 | `ledger/` | amount.go, name.go, address.go, ledger.go, digest.go, parameters.go, topology.go: 3; payment.go, account_update.go, receipt.go: 4; name_request.go: 5; governance.go, reassignment.go: 6; validators.go, genesis.go: 7; hash.go, block.go: 8 |

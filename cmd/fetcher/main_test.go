@@ -470,22 +470,23 @@ func TestFetcherPassesSubmissionsToTheEngine(t *testing.T) {
 	}
 }
 
-// A body of 1 MiB is forwarded whole; one byte more is refused with 413, and the engine never sees it.
+// A body of maxSubmissionBytes is forwarded whole; one byte more is refused with 413, and the engine
+// never sees it.
 func TestFetcherCapsTheSubmissionBody(t *testing.T) {
 	stub := &engineStub{}
 	engine := httptest.NewServer(stub)
 	defer engine.Close()
 	fetcher := newTestFetcher(t, writeTestFolders(t), engine.URL, 100)
 
-	wholeBody := bytes.Repeat([]byte("x"), maxSubmissionBytes)
+	wholeBody := bytes.Repeat([]byte("x"), int(maxSubmissionBytes))
 	response := serve(fetcher, http.MethodPost, "/hdls/update", wholeBody)
 	received := stub.receivedSoFar()
 	if response.Code != http.StatusAccepted || len(received) != 1 || received[0] != "POST /hdls/update "+string(wholeBody) {
-		t.Fatalf("a 1 MiB body: %d, the engine received %d requests; want it forwarded whole", response.Code, len(received))
+		t.Fatalf("a body of the whole bound: %d, the engine received %d requests; want it forwarded whole", response.Code, len(received))
 	}
 	response = serve(fetcher, http.MethodPost, "/hdls/update", append(wholeBody, 'x'))
 	if received := stub.receivedSoFar(); response.Code != http.StatusRequestEntityTooLarge || len(received) != 1 {
-		t.Fatalf("a body over 1 MiB: %d, the engine received %d requests; want 413 and nothing forwarded", response.Code, len(received)-1)
+		t.Fatalf("a body over the bound: %d, the engine received %d requests; want 413 and nothing forwarded", response.Code, len(received)-1)
 	}
 	if got := response.Header().Get("Cache-Control"); got != "no-store" {
 		t.Errorf("413: Cache-Control %q, want no-store", got)

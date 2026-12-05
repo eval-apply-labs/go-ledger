@@ -5,7 +5,7 @@ The docs follow the four parts the system is split into, one container each: the
 (`cmd/fetcher`); and the wallet (`ui/`). A bank may also keep its key in the engine and the wallet,
 as the tests and `make demo` do.
 
-**Signature**: the signer. ML-DSA-65, the signing domains and what a signature binds, keys, seeds
+**Signature**: the signer. The composite of ML-DSA-65, Ed25519 and SLH-DSA, the signing domains and what a signature binds, keys, seeds
 and `keygen`, the signer program, its clients, rules and logs, the sign log that keeps a node from
 signing twice, and what a double-sign costs. Code: `signing/`, `cmd/keygen/`, `cmd/signer/`, the
 sign log in `node/persist.go`.

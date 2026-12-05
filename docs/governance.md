@@ -50,7 +50,7 @@ them (keys in lower camel case); a parameter change replaces all ten at once.
 | `blockIntervalMs` | 0 to 86,400,000 (one day) | the wait after a commit before the next height starts |
 | `stepTimeoutMs` | 1 to 86,400,000, and at least 250 ms per gossip hop | the base consensus step timeout |
 | `maxPeers` | 0 to 1,000 | the gossip fan-out; 0 is all-to-all |
-| `maxMessageBytes` | 0 (no bound) or 5,000 to 1,048,576 | the largest JSON of one payment or account update |
+| `maxMessageBytes` | 0 (no bound) or 27,900 to 6,291,456 (both follow the scheme's signature size) | the largest JSON of one payment or account update |
 | `newKeyFee` | > 0 | the fee of a registration, a key change or a bank change |
 | `changeDelayBlocks` | 1 to 2,592,000 | how long a key or bank change waits |
 | `retainBlocks` | 1,000 to 315,360,000 | how long the signature record keeps a block |

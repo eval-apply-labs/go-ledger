@@ -9,13 +9,13 @@ import (
 	"testing"
 )
 
-// The facts of ML-DSA-65 the rest of the code takes from the Scheme: its name, and its sizes in bytes
-// and in base64. Keys and signatures of an earlier network's Ed25519 sizes (a 32-byte key, a 64-byte
-// signature) are refused.
+// The facts of ML-DSA-65, the composite's first component: its name, and its sizes in bytes and in
+// base64. Keys and signatures of Ed25519's sizes (a 32-byte key, a 64-byte signature) are refused.
 func TestMLDSA65Facts(t *testing.T) {
-	scheme := NetworkScheme()
-	if scheme != Scheme(mldsa65{}) || scheme.Name() != "ML-DSA-65" {
-		t.Fatalf("the network's scheme is %T named %q, want ML-DSA-65", scheme, scheme.Name())
+	var scheme component = mldsa65{}
+	if scheme.Name() != "ML-DSA-65" || scheme.PublicKeySize() != 1952 || scheme.privateKeySize() != 32 {
+		t.Fatalf("the scheme is named %q with %d-byte public and %d-byte private keys, want ML-DSA-65, 1952 and 32",
+			scheme.Name(), scheme.PublicKeySize(), scheme.privateKeySize())
 	}
 	if scheme.SignatureSize() != 3309 || SignatureBase64Length(scheme) != 4412 {
 		t.Fatalf("a %d-byte signature (%d characters), want 3309 (4412)", scheme.SignatureSize(), SignatureBase64Length(scheme))
@@ -36,11 +36,11 @@ func TestMLDSA65Facts(t *testing.T) {
 }
 
 // ValidatePublicKey takes exactly the 1952-byte keys and says why it refuses another size: the sizes of
-// ML-DSA-44 and ML-DSA-87 keys, and of an earlier network's Ed25519 key, among them. ML-DSA-65 has no
+// ML-DSA-44 and ML-DSA-87 keys, and of an Ed25519 key, among them. ML-DSA-65 has no
 // second encoding of a key; the weak keys it refuses (all zeros and all ones below among them) are the
 // subject of TestMLDSA65RefusesKeysAnyoneCanSignUnder.
 func TestMLDSA65ValidatePublicKey(t *testing.T) {
-	scheme := NetworkScheme()
+	scheme := mldsa65{}
 	signer, err := Generate(scheme, "mainnet")
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestMLDSA65KnownKey(t *testing.T) {
 	for i := range seed {
 		seed[i] = byte(i)
 	}
-	key, err := NetworkScheme().ParsePrivateKey(seed)
+	key, err := mldsa65{}.ParsePrivateKey(seed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,13 +129,13 @@ func TestMLDSA65RefusesKeysAnyoneCanSignUnder(t *testing.T) {
 		if err != nil || mldsa.Verify(key, message, forge(publicKey, message), nil) != nil {
 			t.Fatalf("%s: premise: crypto/mldsa accepts the key and the forgery (%v)", name, err)
 		}
-		if NetworkScheme().ValidatePublicKey(publicKey) == nil || NetworkScheme().Verify(publicKey, message, forge(publicKey, message)) {
+		if (mldsa65{}).ValidatePublicKey(publicKey) == nil || (mldsa65{}).Verify(publicKey, message, forge(publicKey, message)) {
 			t.Errorf("%s: a key anyone can sign under was accepted", name)
 		}
 	}
 	oneOf512 := keyWithT1(func(i int) int { return map[bool]int{true: 512}[i == 700] })
 	key, _ := mldsa.NewPublicKey(mldsa.MLDSA65(), oneOf512)
-	if NetworkScheme().ValidatePublicKey(oneOf512) != nil || mldsa.Verify(key, message, forge(oneOf512, message), nil) == nil {
+	if (mldsa65{}).ValidatePublicKey(oneOf512) != nil || mldsa.Verify(key, message, forge(oneOf512, message), nil) == nil {
 		t.Error("a key with one coefficient of 512 is taken, and this forgery must fail under it")
 	}
 	// The check's limit: other keys with small coefficients let anyone sign too, and the scheme takes
@@ -148,16 +148,16 @@ func TestMLDSA65RefusesKeysAnyoneCanSignUnder(t *testing.T) {
 	} {
 		publicKey := keyWithT1(coefficient)
 		key, _ := mldsa.NewPublicKey(mldsa.MLDSA65(), publicKey)
-		if NetworkScheme().ValidatePublicKey(publicKey) != nil || mldsa.Verify(key, message, forge(publicKey, message), nil) != nil {
+		if (mldsa65{}).ValidatePublicKey(publicKey) != nil || mldsa.Verify(key, message, forge(publicKey, message), nil) != nil {
 			t.Errorf("%s: the limit has moved: the key was refused, or the forgery failed under it; update the comments of ValidatePublicKey and the docs", name)
 		}
 	}
 }
 
-// A private key is stored as its 32-byte seed, the form keygen prints and the wallet keeps. Every
-// other length is refused, a 64-byte Ed25519 private key of an earlier network among them.
-func TestPrivateKeyIsA32ByteSeed(t *testing.T) {
-	scheme := NetworkScheme()
+// ML-DSA-65's private key is stored as its 32-byte seed, the first half of a composite private key.
+// Every other length is refused, a 64-byte composite key and a 64-byte Ed25519 private key among them.
+func TestMLDSA65PrivateKeyIsA32ByteSeed(t *testing.T) {
+	scheme := mldsa65{}
 	publicKey, privateKey, err := scheme.GenerateKey()
 	if err != nil {
 		t.Fatal(err)

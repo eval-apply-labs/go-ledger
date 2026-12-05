@@ -22,7 +22,7 @@ hard to test (timing, networking) is a thin shell with one concurrency model.
        │                   │
        │               consensus                   validator set, votes, commit, driver (pure)
        │                   │
-       └────────────── signing                     ML-DSA-65 and the domains (pure)
+       └────────────── signing                     ML-DSA-65 + Ed25519 + SLH-DSA, the domains (pure)
 ```
 
 Imports point down only. Three more commands sit beside them: `cmd/fetcher` imports only
@@ -41,8 +41,8 @@ the engine, the signer and the wallet, never a rule.
 | API/CDN ([api.md](api.md)) | `node/httptransport.go` (the record, bundle and checkpoint routes too), `node/allowlist.go`, `node/relay.go`, `node/topology.go`, `node/peerdns.go`, the fetches in `node/sync.go` and `node/frames.go`, `cmd/server/`, `cmd/fetcher/`, `cmd/demo/`, `cmd/quickstart/`, `deploy/` |
 | UI ([`ui/README.md`](../ui/README.md)) | `ui/` |
 
-`cmd/keygen` prints a fresh ML-DSA-65 key pair, the private key as the 32-byte seed it derives
-from; with `-encrypt` it writes a sealed key file, and with `-secret` it prints a signer client's
+`cmd/keygen` prints a fresh key pair of the composite ML-DSA-65 + Ed25519 + SLH-DSA scheme, the
+private key as the three schemes' seeds it derives from; with `-encrypt` it writes a sealed key file, and with `-secret` it prints a signer client's
 secret. `cmd/server` runs one node, the engine, from a config file and a genesis file. `cmd/signer`
 holds a bank's key and signs for the bank's own programs. `cmd/fetcher` serves a bank's public face
 from the files the engine writes. `cmd/demo` runs one node and one wallet on one machine, and

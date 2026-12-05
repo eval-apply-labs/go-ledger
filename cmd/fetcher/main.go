@@ -49,10 +49,11 @@ import (
 	"github.com/eval-apply-labs/go-ledger/ledger"
 )
 
+// maxSubmissionBytes caps a submission's body as the engine caps it: ledger.MaxMessageBytesLimit, the
+// most a vote can set MaxMessageBytes to, which follows the network's signature size.
+var maxSubmissionBytes = ledger.MaxMessageBytesLimit
+
 const (
-	// maxSubmissionBytes caps a submission's body as the engine caps it: ledger.MaxMessageBytesLimit,
-	// 1 MiB, the most a vote can set MaxMessageBytes to.
-	maxSubmissionBytes = ledger.MaxMessageBytesLimit
 	// maxStatusBytes bounds the read of hdls/status, an object of about 500 bytes at most, so a broken
 	// file can't make each record request read without limit.
 	maxStatusBytes = 4 << 10
@@ -319,8 +320,8 @@ func serveFile(responseWriter http.ResponseWriter, request *http.Request, filePa
 
 // handleSubmission passes a customer's payment, account update or name request to the engine's
 // operator port, and the engine's answer back as it is: a receipt, 202 or 409. It never looks inside:
-// the engine checks every signature. It reads the whole body first, at most 1 MiB, so the engine never
-// waits on a slow upload and never gets a body cut short.
+// the engine checks every signature. It reads the whole body first, at most maxSubmissionBytes, so the
+// engine never waits on a slow upload and never gets a body cut short.
 func (fetcher *Fetcher) handleSubmission(responseWriter http.ResponseWriter, request *http.Request) {
 	responseWriter.Header().Set("Cache-Control", "no-store")
 	if !fetcher.submissionLimit.allow(time.Now(), fetcher.clientAddress(request)) {
@@ -331,7 +332,7 @@ func (fetcher *Fetcher) handleSubmission(responseWriter http.ResponseWriter, req
 	body, err := io.ReadAll(http.MaxBytesReader(responseWriter, request.Body, maxSubmissionBytes))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		http.Error(responseWriter, "a submission is at most 1 MiB", http.StatusRequestEntityTooLarge)
+		http.Error(responseWriter, fmt.Sprintf("a submission is at most %d MiB", maxSubmissionBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
 	if err != nil {

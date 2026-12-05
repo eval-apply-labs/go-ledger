@@ -42,10 +42,17 @@ The design still aims to tolerate Byzantine validators holding under ⅓ of the 
   it, so the release, and the Go it is built with, are part of the rule. All banks move to a new
   release at a height they agree on, never one by one (see
   [operating-a-network.md](operating-a-network.md#upgrading-to-a-new-release)).
-- **One ML-DSA implementation is a consensus rule.** Two nodes that disagree on a signature's
-  validity can fork. Every node uses Go's `crypto/mldsa`, verifies only exact sizes and the one
-  canonical base64 spelling, and every node runs the same release. A port to another language must
-  verify exactly as `crypto/mldsa` does.
+- **One implementation of each scheme is a consensus rule.** Two nodes that disagree on a
+  signature's validity can fork. Every node uses Go's `crypto/mldsa` and `crypto/ed25519`, and the
+  copy of circl's SLH-DSA in `signing/internal/`, for the three parts of the composite scheme,
+  verifies only exact sizes and the one canonical base64 spelling, and every node runs the same
+  release. A port to another language must verify exactly as they do, and refuse the same weak keys.
+- **No two broken schemes forge a signature.** Every signature is an ML-DSA-65 signature, an Ed25519
+  signature and an SLH-DSA signature, and verifies only if all three do (`signing/composite.go`). A
+  break of lattices, a quantum computer that breaks elliptic curves, or a flaw in Go's crypto
+  packages, where the first two live, breaks at most two parts; a forger needs all three
+  ([signature.md](signature.md#the-scheme-ml-dsa-65-ed25519-and-slh-dsa-together)). The copy shares
+  Go's compiler, runtime and `crypto/rand`, as all code here does.
 - **No fork while under ⅓ is Byzantine (A1, A2, A4).** Finalisation needs a > ⅔ quorum. Two such
   quorums share an honest validator, who never precommits two blocks in one round, and the lock
   carries that across rounds, so two conflicting commits cannot form (see

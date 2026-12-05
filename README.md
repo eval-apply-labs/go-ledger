@@ -7,7 +7,7 @@ bank, pay people by name, and look names up on-chain. Validators are the banks, 
 voting power the genesis gives it (or, in the optional dynamic mode, the stake delegated to it).
 Everything, the validator node, its public face, its signer and the wallet, builds with
 `go build`, with **no runtime and no third-party dependencies**: Tendermint-style ⅔ commit safety,
-post-quantum ML-DSA-65 signatures, exact decimal money, ⅔ governance, and a browser wallet, in a
+composite signatures of three schemes, ML-DSA-65, Ed25519 and SLH-DSA (post-quantum, and safe while any one of them stands), exact decimal money, ⅔ governance, and a browser wallet, in a
 codebase small enough to read. It descends from the original Hypernode ledger (see [Origins](#origins)).
 
 ## Try it in one command
@@ -129,9 +129,20 @@ The Phase 4 spec is [`review/phase4_spec.md`](review/phase4_spec.md), and its bu
 A second review, of 2026-11-18, is in [`review/fresh_review_2026-11-18.md`](review/fresh_review_2026-11-18.md),
 with its fixes. Two of them make another new genesis: a governance vote signs the last block that may
 carry it, and payments that together overdraw their payer freeze its name, where they destroyed its
-balance. What is left to do is in
-[`TODO.md`](TODO.md). The words and the finding ids (A1, C1, E1, Q1, R1 and the rest) are explained
-in [`docs/glossary.md`](docs/glossary.md).
+balance.
+
+A third review, of 2026-12-05, makes another new genesis. Given the current noise about a possible
+proof that P = BQP, and despite the horrible communication from all parties involved, it was clear
+that it is a good idea not to rely on a single signature scheme. This review is focused on that:
+every key and every signature is now three, ML-DSA-65, Ed25519 and SLH-DSA-SHAKE-128f, so to break
+this ledger all three signature schemes need to fail at the same time. A partial failure can be
+recovered: while any one scheme holds, nobody can forge, and some planned downtime lets the network
+change the signature scheme to a more robust one while keeping the per-name ledger accounts (see
+[*A composite of three schemes*](#a-composite-of-three-schemes) and
+[*Cryptographic agility*](#cryptographic-agility)).
+
+What is left to do is in [`TODO.md`](TODO.md). The words and the finding ids (A1, C1, E1, Q1, R1
+and the rest) are explained in [`docs/glossary.md`](docs/glossary.md).
 
 The real gate before value rides on it is an independent **human** audit: an AI review is an input,
 not a substitute. Why the project stays small:
@@ -146,7 +157,7 @@ network's work, and its honest limits.
 
 | Package | Area | What it holds |
 |---|---|---|
-| `signing/` | signature | ML-DSA-65, the signing domains, and the preimage every signature binds |
+| `signing/` | signature | the composite scheme of ML-DSA-65, Ed25519 and SLH-DSA-SHAKE-128f (the last copied in, from circl, in `signing/internal/`), the signing domains, and the preimage every signature binds |
 | `cmd/keygen/` | signature | prints a fresh key pair, writes one into a sealed key file, or prints a client secret for the signer |
 | `cmd/signer/` | signature | holds a bank's key, and signs for the bank's engine and wallet, by its rules |
 | `consensus/` | node | the validator set, votes, the commit, signed proposals, double-sign evidence, the round driver |
@@ -188,8 +199,13 @@ that out by construction:
 - The signed preimage is **length-prefixed** and binds a protocol tag, the **network id**, the
   domain and each field, so field boundaries cannot shift (C7), and a signature cannot cross
   domains (C1) or networks (C6). The network id is made from the genesis hash.
-- The scheme is **ML-DSA-65** (FIPS 204), from Go's standard library `crypto/mldsa`: 1952-byte
-  public keys, 3309-byte signatures, keys stored as their 32-byte seed. Signing is deterministic.
+- The scheme is a **composite of three**: **ML-DSA-65** (FIPS 204, `crypto/mldsa`) and **Ed25519**
+  (RFC 8032, `crypto/ed25519`), from Go's standard library, and **SLH-DSA-SHAKE-128f** (FIPS 205),
+  copied from Cloudflare's circl into `signing/internal/`, so that it shares no code with Go's crypto
+  packages. Every key holds one key of each, every signature one signature by each, and a signature
+  verifies only if all three do: a forger must break lattices, elliptic curves *and* a hash, or Go's
+  crypto packages *and* the copy. 2016-byte public keys, 20461-byte signatures, keys stored as the
+  three schemes' seeds (112 bytes). Signing is deterministic.
   `keygen` prints a fresh pair, or writes it into a key file sealed with a passphrase.
 - A bank's key can live in the **signer** (`cmd/signer`): it signs only the domains each client's
   list allows, only in the bank's own name, and never two different votes for one height, round and
@@ -202,7 +218,9 @@ See [`docs/signature.md`](docs/signature.md).
 ## Cryptographic agility
 
 The signature scheme is a whole-network choice fixed at genesis: every node must verify exactly as
-every other does. Phase 2 changed it from Ed25519 to ML-DSA-65, at a new genesis. A later change
+every other does. Phase 2 changed it from Ed25519 to ML-DSA-65, at a new genesis, and the composite
+of three schemes replaced ML-DSA-65 alone the same way (see *A composite of three schemes*, below). A
+later change
 works the same way, without losing the ledger: agree a height, capture the committed state, have
 everyone make new keys, write a new genesis from the captured state under a new network name, and
 start the network again. The money supply and every balance carry over; the keys and the network
@@ -210,22 +228,75 @@ id change, and frozen marks and pending changes do not carry over. It is a plann
 and a decision the community owns (see
 [`docs/operating-a-network.md`](docs/operating-a-network.md#starting-a-new-network)).
 
-In the code, the scheme is the three files `signing/mldsa65*.go`: the scheme, its tests and its build
-guard. Its type is unexported, so no other package can name it; the rest of the code reaches it only
-through the `signing.Scheme` interface and `signing.NetworkScheme()`, and the message-size floor and
-default follow its signature size. To change the scheme, replace those files with ones that implement
-`Scheme` and define `NetworkScheme`, and update the two comments in `scheme.go` that name the
-implementations. `Scheme`'s comment says what a scheme must do, and the signing tests check the new one
-against it. Among those duties, `ValidatePublicKey` says which public keys the scheme accepts: the
-right size, decodable, and not degenerate, as the scheme defines it (a second encoding of a key, or
-the weak keys it refuses: for ML-DSA-65 the most degenerate ones, a sanity check whose limits
-[docs/signature.md](docs/signature.md) states). Every key that
-enters, from the genesis, a node's config, the wallet or a request, passes it, and `Verify` refuses
-every key it refuses. Ed25519, ML-DSA-87 and a stand-in with 20000-byte signatures, each swapped in for
-the three files with nothing else changed, passed the whole suite; the Ed25519 file refuses Ed25519's
-weak and non-canonical keys, with tests of its own (`review/_evidence_phase2/scheme-drop-in/`).
-A scheme much slower, or with keys and signatures much larger, would need its timing and the byte
-bounds listed in `Scheme`'s comment rechecked.
+In the code, the scheme is chosen in one line, `signing/network.go`, from the files that implement
+`signing.Scheme`: `composite.go`, which combines any schemes of fixed sizes, and its three components,
+`mldsa65*.go` (with ML-DSA-65's build guard), `ed25519.go` and `slhdsa.go`. Their types are unexported,
+so no other package can name them; the rest of the code reaches the scheme only through the
+`signing.Scheme` interface and `signing.NetworkScheme()`, and the byte bounds follow its signature and
+key sizes (below). To change the scheme, change that line, or put files that implement `Scheme` in
+place of these, and update the comments in `scheme.go` that name the implementations. Adding
+SLH-DSA as the third component was that line, the component's file, and the copied code.
+`Scheme`'s comment says what a scheme must do, and the signing tests check the new one against it.
+Among those duties, `ValidatePublicKey` says which public keys the scheme accepts: the right size,
+decodable, and not degenerate, as the scheme defines it (a second encoding of a key, or the weak keys
+it refuses: for ML-DSA-65 the most degenerate ones, a sanity check whose limits
+[docs/signature.md](docs/signature.md) states; for Ed25519 the points of small order and the y
+coordinates of p or above; SLH-DSA has none). The composite takes a key only if each component takes
+its part. Every key that enters, from the genesis, a node's config, the wallet or a request, passes it,
+and `Verify` refuses every key it refuses. Before the composite, Ed25519, ML-DSA-87 and a stand-in with
+20000-byte signatures, each swapped in for ML-DSA-65 with nothing else changed, passed the whole suite
+(`review/_evidence_phase2/scheme-drop-in/`); that Ed25519 file is the composite's Ed25519 component.
+
+### A composite of three schemes
+
+A network whose one scheme breaks loses everything at once: whoever can forge it can pay from every
+name and vote for every bank. So every key is three keys, and every signature three signatures over
+the same message, one by each scheme, and a signature verifies only if all three do. A forger must
+break all three: the network stays safe while any one holds. The three fail in different ways:
+
+- **ML-DSA-65** rests on lattice problems. It holds against a quantum computer, but lattices are
+  studied far less than elliptic curves.
+- **Ed25519** rests on elliptic curves, studied for decades, which a large quantum computer would
+  break.
+- **SLH-DSA-SHAKE-128f** rests on its hash, SHAKE256, alone: the most conservative assumption there
+  is, and one the ledger makes anyway, for its block hashes and state digests. And it is not Go's code:
+  it is a copy of Cloudflare's circl, with its own Keccak, in `signing/internal/` (its README says
+  where it comes from, under which licence, and what changed). A flaw in Go's crypto packages, where
+  the other two live, does not reach it. It still runs on Go's compiler and runtime, and its keys,
+  like every key, come from `crypto/rand`: no code in Go can stand apart from those.
+
+- **Layout.** A public key is the ML-DSA-65 key (1952 bytes), the Ed25519 key (32) and the SLH-DSA key
+  (32); a signature is their signatures (3309, 64 and 17088 bytes); a private key is their seeds (32,
+  32, and three of 16), each drawn apart, so no key says anything about another.
+- **Every part signs a labelled message.** Each signs the tag `hypernode/composite-signature/v1` and
+  the composite's name, `ML-DSA-65+Ed25519+SLH-DSA-SHAKE-128f`, then the message. So a part cut out of
+  a composite signature is no signature under that scheme alone, and a signature by one of the keys
+  made elsewhere cannot pass as a part. Each scheme hashes the message with its own hash (SHAKE256 in
+  Go's crypto, SHA-512, and SHAKE256 in the copy).
+- **Each part keeps its own checks.** The composite takes a key only if each scheme takes its part, so
+  the weak ML-DSA-65 keys and the Ed25519 points of small order are refused as before.
+- **The cost is SLH-DSA's.** Its signatures are 17 KB, so a signature is 27284 characters in base64,
+  and a payment about 28 KB. Signing takes about 73 ms on one core rather than 1.2 ms, 23 ms on four
+  and 13 on eight, since the copy signs on several goroutines (`signing/internal/README.md`), and
+  verifying about 5.7 ms rather than 0.55 (measured on one machine, over 32 messages). FIPS 205's
+  small variants, with signatures half as long, take over a second to sign, too slow for a
+  validator's votes. The copy's Keccak is marked to
+  be skipped by Go's race detector, which the tests run under: checked, it made each signature over
+  twenty times slower (`signing/internal/README.md`).
+- **The byte bounds follow the signature size.** A ⅔ certificate holds a signature per validator, so
+  the bounds are sized for a certificate of `ledger.CertificateCapacity`, 224 validators, about what
+  1 MiB held with ML-DSA-65 alone: every message body but a proposal's may take
+  `ledger.MaxMessageBytesLimit`, 6 MiB, and a proposal `ledger.MaxProposalBytes`, 8 MiB; both give
+  1 and 2 MiB, the bounds before, for ML-DSA-65 alone. The bundles keep their ratio to the proposal
+  (32 and 256 MiB). `maxMessageBytes`' floor and default become 27900 and 29300 bytes.
+- **It is a new network.** Keys, signatures and bounds change, so a running network moves to it as
+  above, with new keys for everyone. The private keys of the earlier networks, 32 and 64 bytes, are
+  refused as earlier networks' keys.
+
+The tests break the schemes two at a time: a forger who holds the victim's private keys of any two
+still cannot sign for the victim (`signing/composite_test.go`). The copy of SLH-DSA passes NIST's test
+vectors for its parameter set (`signing/internal/slhdsa/acvp_test.go`), and its Keccak the SHAKE256
+vectors and a comparison with Go's own.
 
 ## Consensus
 
@@ -252,15 +323,19 @@ See [`docs/consensus.md`](docs/consensus.md) and [`docs/architecture.md`](docs/a
 ## Build & test
 
     go test -short ./...            # fast: skips the chaos scenarios, runs fewer simulator seeds
-    go test -race ./...             # full, as CI runs it
-    go test -C ui -race ./...       # the wallet module
+    GOLEDGER_CHAOS_SLACK=4 go test -race -timeout 30m ./...   # full, as CI runs it
+    GOLEDGER_CHAOS_SLACK=4 go test -C ui -race ./...          # the wallet module
     make build                      # the six programs into bin/, static (CGO_ENABLED=0)
     make images                     # the container images (CONTAINER=podman for Podman)
 
 Requires Go 1.27 or later. A chaos run prints a `GOLEDGER_CHAOS_SEED` that replays its fault
 schedule; `GOLEDGER_CHAOS_SOAK_SECONDS` lengthens the random soak, `GOLEDGER_SIM_SEED_FACTOR` scales
 the simulator's seeds, and `GOLEDGER_CHAOS_SLACK` stretches the tests' deadlines on a slow machine
-(CI sets 4).
+(CI sets 4). Under the race detector, the `node` tests need it on any machine since signatures are
+20 KB: the detector checks every byte the JSON code reads, and five of them missed their deadlines
+on 56 cores without it. CI runs the race suite as three jobs side by side, `node`, `consensus` and
+the rest with the wallet, each about 8 minutes or less on a 4-CPU runner; together on one, they took
+14 and starved the `node` tests' consensus timers.
 
 ## Money
 
